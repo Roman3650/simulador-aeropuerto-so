@@ -1,12 +1,13 @@
 #ifndef MENU_HPP
 #define MENU_HPP
 
-#include "SistemaArchivos.hpp"
-
 #include <cstddef>
 #include <iosfwd>
 #include <optional>
 #include <string_view>
+
+enum class Rol;
+enum class Permiso;
 
 enum class AlgoritmoReemplazo {
     FIFO,
@@ -45,7 +46,7 @@ private:
     void ejecutarArchivos(std::istream& entrada, std::ostream& salida);
 
     static std::optional<int> leerEntero(std::istream& entrada, std::ostream& salida,
-                                         int minimo, int maximo);
+                                        int minimo, int maximo);
 };
 
 std::string_view nombreAlgoritmo(AlgoritmoReemplazo algoritmo);

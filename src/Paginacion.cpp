@@ -58,7 +58,7 @@ std::vector<std::uint16_t> generarTraza(EscenarioCarga escenario,
     for (std::size_t i = 0; i < paginas.size(); ++i) {
         const std::size_t desplazamiento = (i * 137) % MemoriaRadar::tamanoPagina;
         const std::size_t direccion = static_cast<std::size_t>(paginas[i]) *
-                                      MemoriaRadar::tamanoPagina + desplazamiento;
+                                    MemoriaRadar::tamanoPagina + desplazamiento;
         traza.push_back(static_cast<std::uint16_t>(direccion));
     }
     return traza;
@@ -77,10 +77,10 @@ std::string_view nombreTraza(EscenarioCarga escenario) {
 }
 
 MemoriaRadar::MemoriaRadar(AlgoritmoReemplazo algoritmo, EscenarioCarga escenario,
-                           std::size_t cantidadPersonalizada)
+                        std::size_t cantidadPersonalizada)
     : algoritmo_(algoritmo), escenario_(escenario),
-      cantidadPersonalizada_(cantidadPersonalizada), tabla_(cantidadPaginas),
-      marcos_(cantidadMarcos) {
+    cantidadPersonalizada_(cantidadPersonalizada), tabla_(cantidadPaginas),
+    marcos_(cantidadMarcos) {
 }
 
 void MemoriaRadar::reiniciar() {
@@ -103,9 +103,9 @@ void MemoriaRadar::ejecutar(std::ostream& salida) {
 
     const std::vector<std::uint16_t> traza = generarTraza(escenario_, cantidadPersonalizada_);
     salida << "[PAGINACION - " << nombreAlgoritmo(algoritmo_) << "] Algoritmo: "
-           << nombreAlgoritmo(algoritmo_) << " | Escenario: " << nombreEscenario(escenario_)
-           << " | Marcos: " << cantidadMarcos << " | Pagina: "
-           << tamanoPagina << " B\n";
+        << nombreAlgoritmo(algoritmo_) << " | Escenario: " << nombreEscenario(escenario_)
+        << " | Marcos: " << cantidadMarcos << " | Pagina: "
+        << tamanoPagina << " B\n";
     imprimirTraza(traza, salida);
 
     for (std::size_t i = 0; i < traza.size(); ++i) {
@@ -136,7 +136,7 @@ Traduccion MemoriaRadar::traducirBloqueado(std::uint16_t direccionVirtual) const
 }
 
 void MemoriaRadar::procesarReferencia(std::uint16_t direccionVirtual, std::size_t paso,
-                                      std::size_t total, std::ostream& salida) {
+                                    std::size_t total, std::ostream& salida) {
     const Traduccion traduccion = traducirBloqueado(direccionVirtual);
     salida << "[PASO " << paso << '/' << total << "] Virtual=";
     imprimirDireccion(salida, direccionVirtual);
@@ -147,17 +147,17 @@ void MemoriaRadar::procesarReferencia(std::uint16_t direccionVirtual, std::size_
         marcarAcceso(traduccion.pagina);
         const Traduccion final = traducirBloqueado(direccionVirtual);
         salida << "[MEMORIA - HIT] p=" << traduccion.pagina << " -> M"
-               << tabla_[traduccion.pagina].marcoFisico << " | Fisica=";
+            << tabla_[traduccion.pagina].marcoFisico << " | Fisica=";
         imprimirDireccion(salida, final.direccionFisica);
         salida << " | Ref=1 Mod=1\n";
     } else {
         ++metricas_.pageFaults;
         salida << "[MEMORIA - MISS] p=" << traduccion.pagina
-               << " no residente, iniciando page fault\n";
+            << " no residente, iniciando page fault\n";
         const ResultadoFallo fallo = atenderFallo(traduccion.pagina, salida);
         const Traduccion final = traducirBloqueado(direccionVirtual);
         salida << "[PAGE FAULT - SWAP] p=" << traduccion.pagina
-               << " -> M" << fallo.indiceMarco;
+                << " -> M" << fallo.indiceMarco;
         if (fallo.desdeSwap) {
             salida << " (IN desde swap)";
         } else {
@@ -284,7 +284,7 @@ std::size_t MemoriaRadar::seleccionarVictima(std::ostream& salida) {
                     marco.referenciado = false;
                     tabla_[marco.numeroPagina].referenciado = false;
                     salida << "[RELOJ - SEGUNDA OPORTUNIDAD] M" << manecilla_
-                           << " Ref=1 -> 0\n";
+                            << " Ref=1 -> 0\n";
                     manecilla_ = (manecilla_ + 1) % cantidadMarcos;
                 } else {
                     const std::size_t victima = manecilla_;
@@ -314,9 +314,9 @@ void MemoriaRadar::marcarAcceso(int pagina) {
 }
 
 void MemoriaRadar::imprimirTraza(const std::vector<std::uint16_t>& traza,
-                                 std::ostream& salida) const {
+                                std::ostream& salida) const {
     salida << "[TRAZA - " << nombreTraza(escenario_) << "] Secuencia de paginas ("
-           << traza.size() << "):";
+            << traza.size() << "):";
     for (std::uint16_t direccion : traza) {
         salida << ' ' << direccion / tamanoPagina;
     }
@@ -341,9 +341,9 @@ void MemoriaRadar::imprimirMarcos(std::ostream& salida) const {
             salida << "  ";
         }
         salida << " P=" << (marco.presente ? '1' : '0')
-               << " Ref=" << (marco.referenciado ? '1' : '0')
-               << " Mod=" << (marco.modificado ? '1' : '0')
-               << " Pag=";
+                << " Ref=" << (marco.referenciado ? '1' : '0')
+                << " Mod=" << (marco.modificado ? '1' : '0')
+                << " Pag=";
         if (marco.presente) {
             salida << marco.numeroPagina;
         } else {
@@ -362,8 +362,8 @@ void MemoriaRadar::imprimirMarcos(std::ostream& salida) const {
 
 void MemoriaRadar::imprimirResumen(std::ostream& salida) const {
     salida << "[RESUMEN - " << nombreAlgoritmo(algoritmo_) << "] Page Hits: "
-           << metricas_.pageHits << " | Page Faults: " << metricas_.pageFaults
-           << " | Total Referencias: " << metricas_.pageHits + metricas_.pageFaults << '\n';
+            << metricas_.pageHits << " | Page Faults: " << metricas_.pageFaults
+            << " | Total Referencias: " << metricas_.pageHits + metricas_.pageFaults << '\n';
 }
 
 MetricasPaginacion MemoriaRadar::metricas() const {

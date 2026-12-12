@@ -1,11 +1,11 @@
-#include "Menu.hpp"
+#include "../include/Menu.hpp"
 
 #include "Paginacion.hpp"
 #include "Pantalla.hpp"
 #include "Sincronizacion.hpp"
 #include "Planificacion.hpp"
 #include "Cinta.hpp"
-#include "SistemaArchivos.hpp"
+#include "../include/SistemaArchivos.hpp"
 
 #include <cstddef>
 #include <istream>
@@ -82,21 +82,24 @@ bool Menu::ejecutarPrincipal(std::istream& entrada, std::ostream& salida) {
     }
     salida << "\n\n";
     Pantalla::opcionPlana(salida, 1, "Configurar carga de vuelos");
-    if (rol_ && (SistemaSeguridad::permitido(*rol_, Permiso::Leer) ||
-                 SistemaSeguridad::permitido(*rol_, Permiso::ModificarParametros))) {
+    if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::ControladorAereo)) {
         Pantalla::opcionPlana(salida, 2, "Ejecutar Simulacion de Pistas y Concurrencia");
     }
     if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::TecnicoMantenimiento)) {
         Pantalla::opcionPlana(salida, 3, "Seleccionar y Ejecutar Algoritmo de Paginacion");
     }
-    if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::TecnicoMantenimiento)) {
+    if (rol_ == Rol::Administrador) {
         Pantalla::opcionPlana(salida, 4, "Planificador de CPU");
+    }
+    if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::TecnicoMantenimiento)) {
         Pantalla::opcionPlana(salida, 5, "Planificador de cintas E/S");
     }
-    if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::Leer)) {
+    if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::TecnicoMantenimiento)) {
         Pantalla::opcionPlana(salida, 6, "Sistema de archivos y auditoria");
     }
-    Pantalla::opcionPlana(salida, 7, "Simular buffer Radar-Torre");
+    if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::ControladorAereo)) {
+        Pantalla::opcionPlana(salida, 7, "Simular buffer Radar-Torre");
+    }
     Pantalla::opcionPlana(salida, 8, "Salir");
     salida << '\n';
 
@@ -111,10 +114,14 @@ bool Menu::ejecutarPrincipal(std::istream& entrada, std::ostream& salida) {
             configurarEscenario(entrada, salida);
             break;
         case 2:
-            ejecutarSincronizacion(entrada, salida);
+            if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::ControladorAereo)) {
+                ejecutarSincronizacion(entrada, salida);
+            }
             break;
         case 3:
-            seleccionarAlgoritmo(entrada, salida);
+            if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::TecnicoMantenimiento)) {
+                seleccionarAlgoritmo(entrada, salida);
+            }
             break;
         case 4:
             if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::Ejecutar)) {
@@ -130,7 +137,9 @@ bool Menu::ejecutarPrincipal(std::istream& entrada, std::ostream& salida) {
             ejecutarArchivos(entrada, salida);
             break;
         case 7:
-            ejecutarSimulacionRadar(cantidadVuelos(configuracion_));
+            if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::ControladorAereo)) {
+                ejecutarSimulacionRadar(cantidadVuelos(configuracion_));
+            }
             break;
     }
     return true;
@@ -211,7 +220,7 @@ void Menu::ejecutarPaginacion(std::istream& entrada, std::ostream& salida) {
     salida << "  Algoritmo: " << nombreAlgoritmo(configuracion_.algoritmo) << '\n';
     salida << "  Escenario: " << nombreEscenario(configuracion_.escenario) << "\n\n";
     MemoriaRadar memoria(configuracion_.algoritmo, configuracion_.escenario,
-                         configuracion_.cantidadPersonalizada);
+                        configuracion_.cantidadPersonalizada);
     memoria.ejecutar(salida);
     salida << '\n';
     salida << "Presione ENTER para volver al menu...";
@@ -226,14 +235,16 @@ void Menu::ejecutarPlanificador(std::istream& entrada, std::ostream& salida) {
     Pantalla::marco(salida, "PLANIFICADOR DE CPU");
     Pantalla::opcion(salida, 1, "FCFS");
     Pantalla::opcion(salida, 2, "SJF");
-    Pantalla::opcion(salida, 3, "Prioridad estricta");
-    Pantalla::opcion(salida, 4, "Round Robin");
-    const std::optional<int> opcion = leerEntero(entrada, salida, 1, 4);
+    Pantalla::opcion(salida, 3, "SRTF");
+    Pantalla::opcion(salida, 4, "Prioridad estricta");
+    Pantalla::opcion(salida, 5, "Round Robin");
+    const std::optional<int> opcion = leerEntero(entrada, salida, 1, 5);
     if (!opcion) return;
     AlgoritmoCPU algoritmo = AlgoritmoCPU::FCFS;
     if (*opcion == 2) algoritmo = AlgoritmoCPU::SJF;
-    if (*opcion == 3) algoritmo = AlgoritmoCPU::Prioridad;
-    if (*opcion == 4) algoritmo = AlgoritmoCPU::RoundRobin;
+    if (*opcion == 3) algoritmo = AlgoritmoCPU::SRTF;
+    if (*opcion == 4) algoritmo = AlgoritmoCPU::Prioridad;
+    if (*opcion == 5) algoritmo = AlgoritmoCPU::RoundRobin;
     std::vector<Vuelo> vuelos;
     for (std::size_t i = 0; i < cantidadVuelos(configuracion_); ++i) {
         Vuelo vuelo;
@@ -259,7 +270,7 @@ void Menu::ejecutarCinta(std::istream& entrada, std::ostream& salida) {
     if (!opcion) return;
     AlgoritmoDisco algoritmo = *opcion == 1 ? AlgoritmoDisco::FCFS :
                                *opcion == 2 ? AlgoritmoDisco::SSTF :
-                                               AlgoritmoDisco::SCAN;
+                                            AlgoritmoDisco::SCAN;
     const std::vector<int> solicitudes = {98, 183, 37, 122, 14, 124, 65, 67};
     ::ejecutarCinta(algoritmo, solicitudes, 53, 200, salida);
     salida << "\nPresione ENTER para volver...";
@@ -268,7 +279,7 @@ void Menu::ejecutarCinta(std::istream& entrada, std::ostream& salida) {
 }
 
 void Menu::ejecutarArchivos(std::istream& entrada, std::ostream& salida) {
-    if (!rol_ || !SistemaSeguridad::permitido(*rol_, Permiso::Leer)) return;
+    if (!rol_ || (*rol_ != Rol::Administrador && *rol_ != Rol::TecnicoMantenimiento)) return;
     Pantalla::limpiar(salida);
     Pantalla::marco(salida, "SISTEMA DE ARCHIVOS Y BITACORA");
     static SistemaArchivos archivos;

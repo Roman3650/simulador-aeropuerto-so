@@ -36,8 +36,7 @@ bool SistemaSeguridad::permitido(Rol rol, Permiso permiso) {
         return permiso == Permiso::Leer || permiso == Permiso::ModificarParametros;
     }
     return permiso == Permiso::Leer ||
-           permiso == Permiso::Escribir ||
-           permiso == Permiso::Ejecutar;
+            permiso == Permiso::Ejecutar;
 }
 
 std::string_view SistemaSeguridad::nombreRol(Rol rol) {
@@ -52,14 +51,23 @@ std::string_view SistemaSeguridad::nombreRol(Rol rol) {
 bool SistemaArchivos::escribir(std::string_view nombre, std::string_view contenido) {
     auto existente = std::find_if(directorio_.begin(), directorio_.end(),
         [nombre](const Entrada& entrada) { return entrada.nombre == nombre; });
+    const std::size_t necesarios =
+        (contenido.size() + tamanoBloque - 1) / tamanoBloque;
+    std::size_t libres = 0;
+    for (const auto& bloque : bloques_) {
+        if (bloque[0] == '\0') ++libres;
+    }
+    if (existente == directorio_.end()) {
+        if (libres < necesarios) return false;
+    } else if (libres + existente->bloques.size() < necesarios) {
+        return false;
+    }
     if (existente != directorio_.end()) {
         for (std::size_t bloque : existente->bloques) {
             bloques_[bloque].fill('\0');
         }
         directorio_.erase(existente);
     }
-    const std::size_t necesarios =
-        (contenido.size() + tamanoBloque - 1) / tamanoBloque;
     Entrada nueva;
     nueva.nombre = std::string(nombre);
     for (std::size_t i = 0; i < necesarios && nueva.bloques.size() < cantidadBloques; ++i) {
@@ -78,6 +86,9 @@ bool SistemaArchivos::escribir(std::string_view nombre, std::string_view conteni
         std::copy_n(contenido.data() + offset, longitud, bloques_[indice].begin());
     }
     if (nueva.bloques.size() != necesarios) {
+        for (std::size_t bloque : nueva.bloques) {
+            bloques_[bloque].fill('\0');
+        }
         return false;
     }
     directorio_.push_back(std::move(nueva));

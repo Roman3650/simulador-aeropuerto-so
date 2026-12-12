@@ -50,7 +50,7 @@ public:
     static constexpr unsigned bitsDireccion = 16;
 
     MemoriaRadar(AlgoritmoReemplazo algoritmo, EscenarioCarga escenario,
-                 std::size_t cantidadPersonalizada = 0);
+                std::size_t cantidadPersonalizada = 0);
 
     void ejecutar(std::ostream& salida);
     Traduccion traducir(std::uint16_t direccionVirtual) const;

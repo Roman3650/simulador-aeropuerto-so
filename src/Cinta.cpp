@@ -5,8 +5,8 @@
 #include <vector>
 
 ResultadoDisco ejecutarCinta(AlgoritmoDisco algoritmo,
-                             const std::vector<int>& solicitudes,
-                             int posicionInicial, int limite, std::ostream& salida) {
+                            const std::vector<int>& solicitudes,
+                            int posicionInicial, int limite, std::ostream& salida) {
     std::vector<int> restantes = solicitudes;
     for (int& posicion : restantes) {
         posicion = std::clamp(posicion, 0, limite);
@@ -29,12 +29,12 @@ ResultadoDisco ejecutarCinta(AlgoritmoDisco algoritmo,
     } else {
         auto menores = restantes;
         menores.erase(std::remove_if(menores.begin(), menores.end(),
-                                     [cabeza](int p) { return p > cabeza; }),
-                     menores.end());
+                                    [cabeza](int p) { return p > cabeza; }),
+                    menores.end());
         auto mayores = restantes;
         mayores.erase(std::remove_if(mayores.begin(), mayores.end(),
-                                     [cabeza](int p) { return p <= cabeza; }),
-                      mayores.end());
+                                    [cabeza](int p) { return p <= cabeza; }),
+                    mayores.end());
         std::sort(menores.begin(), menores.end(), std::greater<int>());
         std::sort(mayores.begin(), mayores.end());
         orden = menores;

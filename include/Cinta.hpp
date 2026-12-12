@@ -11,8 +11,8 @@ struct ResultadoDisco {
 };
 
 ResultadoDisco ejecutarCinta(AlgoritmoDisco algoritmo,
-                             const std::vector<int>& solicitudes,
-                             int posicionInicial, int limite, std::ostream& salida);
+                            const std::vector<int>& solicitudes,
+                            int posicionInicial, int limite, std::ostream& salida);
 const char* nombreDisco(AlgoritmoDisco algoritmo);
 
 #endif

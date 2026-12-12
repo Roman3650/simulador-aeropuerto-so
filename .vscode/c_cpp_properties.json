@@ -1,0 +1,16 @@
+{
+  "configurations": [
+    {
+      "name": "Windows",
+      "compilerPath": "C:/TDM-GCC-64/bin/g++.exe",
+      "includePath": [
+        "C:/Users/bless/Documents/GitHub/simulador-aeropuerto-so/include",
+        "C:/Users/bless/Documents/GitHub/simulador-aeropuerto-so/src"
+      ],
+      "cStandard": "c17",
+      "cppStandard": "c++20",
+      "intelliSenseMode": "windows-gcc-x64"
+    }
+  ],
+  "version": 4
+}

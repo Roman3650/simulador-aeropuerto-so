@@ -33,8 +33,8 @@ void marco(std::ostream& salida, std::string_view titulo) {
     const std::size_t derecha = espacios - izquierda;
 
     salida << "| " << std::string(izquierda, ' ')
-           << titulo.substr(0, longitud)
-           << std::string(derecha, ' ') << " |\n";
+            << titulo.substr(0, longitud)
+            << std::string(derecha, ' ') << " |\n";
     salida << '+' << borde << "+\n\n";
 }
 
@@ -45,7 +45,7 @@ void marcoPrincipal(std::ostream& salida, std::string_view titulo) {
     const std::size_t util = ancho - 1;
     const std::size_t longitud = titulo.size() > util ? util : titulo.size();
     salida << "| " << titulo.substr(0, longitud)
-           << std::string(util - longitud, ' ') << "|\n";
+            << std::string(util - longitud, ' ') << "|\n";
     salida << '+' << borde << "+\n\n";
 }
 
