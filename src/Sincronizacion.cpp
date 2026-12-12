@@ -14,6 +14,57 @@ constexpr int incrementoAging = 1;
 
 }
 
+ContadorSemaforo::ContadorSemaforo(std::size_t valorInicial) : valor_(valorInicial) {}
+
+void ContadorSemaforo::adquirir() {
+    std::unique_lock<std::mutex> bloqueo(mutex_);
+    disponible_.wait(bloqueo, [this] { return valor_ > 0; });
+    --valor_;
+}
+
+void ContadorSemaforo::liberar() {
+    {
+        std::lock_guard<std::mutex> bloqueo(mutex_);
+        ++valor_;
+    }
+    disponible_.notify_one();
+}
+
+BufferRadar::BufferRadar(std::size_t capacidad)
+    : capacidad_(capacidad),
+      elementos_(capacidad),
+      espacios_(capacidad),
+      ocupados_(0) {}
+
+void BufferRadar::producir(const SolicitudRadar& solicitud) {
+    espacios_.adquirir();
+    {
+        std::lock_guard<std::mutex> bloqueo(mutex_);
+        elementos_[entrada_] = solicitud;
+        entrada_ = (entrada_ + 1) % capacidad_;
+        Logger::traza("[RADAR - PROD] Solicitud ", solicitud.idVuelo,
+                      " a direccion 0x", solicitud.direccionVirtual);
+    }
+    ocupados_.liberar();
+}
+
+std::optional<SolicitudRadar> BufferRadar::consumir() {
+    ocupados_.adquirir();
+    std::optional<SolicitudRadar> solicitud;
+    {
+        std::lock_guard<std::mutex> bloqueo(mutex_);
+        solicitud = elementos_[salida_];
+        elementos_[salida_] = std::nullopt;
+        salida_ = (salida_ + 1) % capacidad_;
+    }
+    espacios_.liberar();
+    if (solicitud) {
+        Logger::traza("[TORRE - CONS] Solicitud ", solicitud->idVuelo,
+                      " consumida del buffer circular");
+    }
+    return solicitud;
+}
+
 void TorreControl::solicitarPista(int idVuelo, int prioridad) {
     std::unique_lock<std::mutex> bloqueo(mutex_);
 
@@ -143,8 +194,12 @@ void ejecutarSimulacionPistas(std::size_t cantidadVuelos) {
     std::vector<Vuelo> vuelos;
     vuelos.reserve(cantidadVuelos);
     for (std::size_t i = 0; i < cantidadVuelos; ++i) {
-        vuelos.push_back(Vuelo{static_cast<int>(i + 1),
-                               1 + static_cast<int>((i * 7) % 5)});
+        Vuelo vuelo;
+        vuelo.id = static_cast<int>(i + 1);
+        vuelo.tipo = i % 3 == 0 ? "CARGA" : "COMERCIAL";
+        vuelo.combustible = 40 + static_cast<int>(i % 60);
+        vuelo.prioridad = 1 + static_cast<int>((i * 7) % 5);
+        vuelos.push_back(vuelo);
     }
 
     std::vector<std::thread> hilos;
@@ -158,4 +213,27 @@ void ejecutarSimulacionPistas(std::size_t cantidadVuelos) {
         hilo.join();
     }
     Logger::traza("[TORRE - RESUMEN] Vuelos atendidos: ", cantidadVuelos);
+}
+
+void ejecutarSimulacionRadar(std::size_t cantidadSolicitudes) {
+    BufferRadar buffer(4);
+    std::vector<SolicitudRadar> solicitudes;
+    solicitudes.reserve(cantidadSolicitudes);
+    for (std::size_t i = 0; i < cantidadSolicitudes; ++i) {
+        solicitudes.push_back({static_cast<int>(i + 1),
+                               static_cast<std::uint16_t>((i + 1) * 1024)});
+    }
+
+    std::thread radar([&] {
+        for (const SolicitudRadar& solicitud : solicitudes) {
+            buffer.producir(solicitud);
+        }
+    });
+    std::thread torre([&] {
+        for (std::size_t i = 0; i < cantidadSolicitudes; ++i) {
+            buffer.consumir();
+        }
+    });
+    radar.join();
+    torre.join();
 }

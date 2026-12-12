@@ -1,6 +1,8 @@
 #ifndef MENU_HPP
 #define MENU_HPP
 
+#include "SistemaArchivos.hpp"
+
 #include <cstddef>
 #include <iosfwd>
 #include <optional>
@@ -30,12 +32,17 @@ public:
 
 private:
     ConfiguracionMenu configuracion_{AlgoritmoReemplazo::FIFO, EscenarioCarga::Vuelos10};
+    std::optional<Rol> rol_;
+    bool iniciarSesion(std::istream& entrada, std::ostream& salida);
 
     bool ejecutarPrincipal(std::istream& entrada, std::ostream& salida);
     void configurarEscenario(std::istream& entrada, std::ostream& salida);
     void seleccionarAlgoritmo(std::istream& entrada, std::ostream& salida);
     void ejecutarSincronizacion(std::istream& entrada, std::ostream& salida);
     void ejecutarPaginacion(std::istream& entrada, std::ostream& salida);
+    void ejecutarPlanificador(std::istream& entrada, std::ostream& salida);
+    void ejecutarCinta(std::istream& entrada, std::ostream& salida);
+    void ejecutarArchivos(std::istream& entrada, std::ostream& salida);
 
     static std::optional<int> leerEntero(std::istream& entrada, std::ostream& salida,
                                          int minimo, int maximo);

@@ -1,7 +1,7 @@
 # Simulador Aeropuerto Manuel Carlos Piar
 
 Simulador multihilo en tiempo real en consola, desarrollado en **C++20**.
-Entregable 2: "Cerebro y RAM" (sincronización de pistas + memoria virtual del radar).
+Incluye sincronización, memoria virtual, CPU, cintas E/S, archivos y autenticación por roles.
 
 ## Requisitos
 
@@ -32,6 +32,18 @@ cmake --build build
 Los dos primeros comandos son **idénticos en Linux y en Windows**. Solo cambia la
 última línea según el sistema. `cmake --build` se encarga por detrás de llamar a
 `make` en Linux y a `mingw32-make` en Windows.
+
+## Acceso de demostración
+
+| Usuario | Clave | Rol |
+|---|---|---|
+| `admin` | `admin123` | Administrador |
+| `control` | `control123` | Controlador Aéreo |
+| `tecnico` | `tecnico123` | Técnico de Mantenimiento |
+
+La matriz limita cada rol por operación. Estas cuentas son únicamente de
+demostración en consola; para producción deben reemplazarse por almacenamiento
+seguro de credenciales.
 
 Después de la primera configuración, para trabajar día a día alcanza con:
 
