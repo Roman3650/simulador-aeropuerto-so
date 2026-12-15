@@ -346,7 +346,11 @@ void probarArchivoDeBitacoraEnFS() {
     const std::string recuperado = "[CPU] proceso\n[MEMORIA] page fault\n[FS] persistencia\n";
     {
         SistemaArchivos archivos("airport_fs.bin");
-        verificar(archivos.leer("bitacora.dat") == recuperado);
+        const auto bitacoraArchivada = archivos.leer("bitacora.dat");
+        verificar(bitacoraArchivada.has_value());
+        verificar(bitacoraArchivada->compare(0, recuperado.size(), recuperado) == 0);
+        verificar(bitacoraArchivada->find("[SEGURIDAD] Inicio de sesion exitoso") !=
+                  std::string::npos);
     }
     verificar(std::filesystem::remove("airport_audit.log"));
 #ifdef _WIN32
@@ -370,6 +374,152 @@ void probarArchivoDeBitacoraEnFS() {
     std::filesystem::remove_all(directorio);
 }
 
+void probarCicloCpuYPistas() {
+    for (AlgoritmoCPU algoritmo : {
+             AlgoritmoCPU::FCFS, AlgoritmoCPU::Prioridad, AlgoritmoCPU::RoundRobin}) {
+        std::vector<Vuelo> vuelos = construirVuelos(6, {{2, 9}});
+        std::ostringstream salida;
+        std::streambuf* original = std::cout.rdbuf(salida.rdbuf());
+        const ResultadoCPU resultado = ejecutarCicloVuelos(algoritmo, vuelos, 2, salida, 2);
+        std::cout.rdbuf(original);
+
+        verificar(resultado.tiempoRetorno > 0.0);
+        verificar(salida.str().find("[CICLO - INICIO]") != std::string::npos);
+        verificar(salida.str().find("CPU completada") != std::string::npos);
+        verificar(salida.str().find("-> SOLICITA PISTA") != std::string::npos);
+        verificar(salida.str().find("[PISTA - MUTEX]") != std::string::npos);
+        verificar(salida.str().find("[PISTA - LIBERADA]") != std::string::npos);
+        verificar(salida.str().find("[CPU - RESUMEN]") != std::string::npos);
+        verificar(salida.str().find("[CICLO - RESUMEN]") != std::string::npos);
+
+        for (const Vuelo& vuelo : vuelos) {
+            verificar(vuelo.estado == Vuelo::Estado::Terminado);
+        }
+
+        std::size_t terminados = 0;
+        std::vector<int> ocupacion(3, 0);
+        bool sinColisiones = true;
+        std::istringstream lineas(salida.str());
+        std::string linea;
+        while (std::getline(lineas, linea)) {
+            if (linea.find("[PCB] Vuelo ") != std::string::npos &&
+                linea.find("-> TERMINADO") != std::string::npos) {
+                ++terminados;
+            }
+            const auto vueloPos = linea.find("Vuelo ");
+            const auto pistaPos = linea.find("pista=");
+            if (vueloPos != std::string::npos && pistaPos != std::string::npos &&
+                linea.find("-> EN EJECUCION | pista=") != std::string::npos) {
+                const int id = std::stoi(linea.substr(vueloPos + 6));
+                const std::size_t pista = static_cast<std::size_t>(
+                    std::stoi(linea.substr(pistaPos + 6)));
+                if (pista >= ocupacion.size() || ocupacion[pista] != 0) {
+                    sinColisiones = false;
+                } else {
+                    ocupacion[pista] = id;
+                }
+            } else if (vueloPos != std::string::npos && pistaPos != std::string::npos &&
+                       linea.find("[PISTA - LIBERADA]") != std::string::npos) {
+                const int id = std::stoi(linea.substr(vueloPos + 6));
+                const std::size_t pista = static_cast<std::size_t>(
+                    std::stoi(linea.substr(pistaPos + 6)));
+                if (pista >= ocupacion.size() || ocupacion[pista] != id) {
+                    sinColisiones = false;
+                } else {
+                    ocupacion[pista] = 0;
+                }
+            }
+        }
+        verificar(terminados == 6);
+        verificar(sinColisiones);
+        verificar(ocupacion[1] == 0 && ocupacion[2] == 0);
+    }
+
+    std::vector<Vuelo> vacio = construirVuelos(2);
+    std::ostringstream errorSalida;
+    ejecutarCicloVuelos(AlgoritmoCPU::FCFS, vacio, 0, errorSalida, 1);
+    verificar(errorSalida.str().find("[CICLO - ERROR]") != std::string::npos);
+
+    const auto directorio = std::filesystem::temp_directory_path() /
+        ("aeropuerto_menu_ciclo_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directory(directorio);
+    const auto directorioAnterior = std::filesystem::current_path();
+    std::filesystem::current_path(directorio);
+#ifdef _WIN32
+    _putenv_s("AEROPUERTO_ADMIN_PASSWORD", "test-admin-only");
+#else
+    setenv("AEROPUERTO_ADMIN_PASSWORD", "test-admin-only", 1);
+#endif
+    {
+        Menu menu;
+        std::istringstream entrada("admin\ntest-admin-only\n4\n3\n2\n\n10\n");
+        std::ostringstream salidaMenu;
+        std::streambuf* original = std::cout.rdbuf(salidaMenu.rdbuf());
+        menu.ejecutar(entrada, salidaMenu);
+        std::cout.rdbuf(original);
+
+        verificar(salidaMenu.str().find("[CICLO - INICIO]") != std::string::npos);
+        verificar(salidaMenu.str().find("CPU=SRTF (nucleos=2)") != std::string::npos);
+        verificar(salidaMenu.str().find("CPU completada") != std::string::npos);
+        verificar(salidaMenu.str().find("[PISTA - LIBERADA]") != std::string::npos);
+        verificar(salidaMenu.str().find("[CICLO - RESUMEN]") != std::string::npos);
+    }
+    std::filesystem::current_path(directorioAnterior);
+    std::filesystem::remove_all(directorio);
+}
+
+void probarLimiteBitacoraEnFS() {
+    const auto directorio = std::filesystem::temp_directory_path() /
+        ("aeropuerto_fs_limit_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directory(directorio);
+    const auto directorioAnterior = std::filesystem::current_path();
+    std::filesystem::current_path(directorio);
+
+#ifdef _WIN32
+    _putenv_s("AEROPUERTO_ADMIN_PASSWORD", "test-admin-only");
+#else
+    setenv("AEROPUERTO_ADMIN_PASSWORD", "test-admin-only", 1);
+#endif
+
+    const std::string contenidoGrande(SistemaArchivos::capacidadBytes() + 256, 'L');
+    {
+        std::ofstream bitacora("airport_audit.log", std::ios::binary);
+        bitacora << contenidoGrande;
+    }
+
+    Menu menu;
+    std::istringstream entrada("admin\ntest-admin-only\n6\n\n6\n\n10\n");
+    std::ostringstream salida;
+    std::streambuf* original = std::cout.rdbuf(salida.rdbuf());
+    menu.ejecutar(entrada, salida);
+    std::cout.rdbuf(original);
+
+    verificar(salida.str().find("[FS - ERROR]") != std::string::npos);
+    verificar(salida.str().find("8192") != std::string::npos);
+    verificar(salida.str().find("64") != std::string::npos);
+
+    {
+        std::ifstream bitacoraPost("airport_audit.log", std::ios::binary);
+        const std::string contenidoPost(
+            (std::istreambuf_iterator<char>(bitacoraPost)),
+            std::istreambuf_iterator<char>());
+        verificar(contenidoPost.compare(0, contenidoGrande.size(), contenidoGrande) == 0);
+        verificar(contenidoPost.find("[SEGURIDAD] Inicio de sesion exitoso") !=
+                  std::string::npos);
+        verificar(contenidoPost.find("[FS") == std::string::npos);
+    }
+
+    {
+        SistemaArchivos archivos("airport_fs.bin");
+        verificar(!archivos.leer("bitacora.dat").has_value());
+    }
+
+    std::filesystem::current_path(directorioAnterior);
+    std::filesystem::remove_all(directorio);
+}
+
 }
 
 int main() {
@@ -379,5 +529,7 @@ int main() {
     probarCinta();
     probarPersistenciaYPermisos();
     probarArchivoDeBitacoraEnFS();
+    probarCicloCpuYPistas();
+    probarLimiteBitacoraEnFS();
     std::cout << "Todas las pruebas del simulador pasaron.\n";
 }

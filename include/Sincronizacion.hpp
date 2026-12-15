@@ -72,6 +72,8 @@ private:
     std::vector<int> pistasOcupadas_;
 };
 
+std::vector<Vuelo> construirVuelos(std::size_t cantidadVuelos,
+                                   const std::map<int, int>& prioridades = {});
 void hiloAvion(TorreControl& torre, Vuelo& vuelo);
 void ejecutarManiobra(const Vuelo& vuelo);
 void ejecutarSimulacionPistas(std::size_t cantidadVuelos,

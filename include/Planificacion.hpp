@@ -16,6 +16,9 @@ struct ResultadoCPU {
 
 void ejecutarPlanificador(AlgoritmoCPU algoritmo, std::vector<Vuelo>& vuelos,
                         std::ostream& salida, std::size_t cantidadNucleos = 1);
+ResultadoCPU ejecutarCicloVuelos(AlgoritmoCPU algoritmo, std::vector<Vuelo>& vuelos,
+                                 std::size_t cantidadPistas, std::ostream& salida,
+                                 std::size_t cantidadNucleos = 1);
 std::string_view nombreCPU(AlgoritmoCPU algoritmo);
 
 #endif

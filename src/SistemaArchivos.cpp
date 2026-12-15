@@ -119,18 +119,6 @@ bool SistemaArchivos::escribir(std::string_view nombre, std::string_view conteni
     const auto bloquesAnteriores = bloques_;
     const auto tablaAnterior = tablaAsignacion_;
     const auto directorioAnterior = directorio_;
-    if (disponibles < necesarios) {
-        const std::size_t adicionales = necesarios - disponibles;
-        if (bloques_.size() > maximoBloques - adicionales) {
-            return false;
-        }
-        const std::size_t tamanoAnterior = bloques_.size();
-        bloques_.resize(tamanoAnterior + adicionales);
-        tablaAsignacion_.resize(tamanoAnterior + adicionales, -2);
-        for (std::size_t i = tamanoAnterior; i < bloques_.size(); ++i) {
-            bloques_[i].fill('\0');
-        }
-    }
     if (existente != directorio_.end()) {
         for (std::size_t indice : existente->bloques) {
             bloques_[indice].fill('\0');
@@ -194,6 +182,11 @@ std::optional<std::string> SistemaArchivos::leer(std::string_view nombre) const 
     return contenido;
 }
 
+std::size_t SistemaArchivos::bloquesLibres() const {
+    return static_cast<std::size_t>(
+        std::count(tablaAsignacion_.begin(), tablaAsignacion_.end(), -2));
+}
+
 void SistemaArchivos::mostrarDirectorio(std::ostream& salida) const {
     salida << "[FS - DIRECTORIO]\n";
     for (const Entrada& entrada : directorio_) {
@@ -203,6 +196,11 @@ void SistemaArchivos::mostrarDirectorio(std::ostream& salida) const {
         }
         salida << '\n';
     }
+    const std::size_t libres = bloquesLibres();
+    const std::size_t usadas = bloques_.size() - libres;
+    salida << "[FS - USO] Bloques usados: " << usadas << '/' << bloques_.size()
+           << " (" << (usadas * tamanoBloque) << '/' << (bloques_.size() * tamanoBloque)
+           << " B)\n";
 }
 
 bool SistemaArchivos::cargar() {

@@ -24,7 +24,10 @@ cmake -S . -B build
 # 2. Compilar (cada vez que cambies código)
 cmake --build build
 
-# 3. Ejecutar (elegí según tu sistema)
+# 3. Ejecutar pruebas automatizadas
+ctest --test-dir build --output-on-failure
+
+# 4. Ejecutar el simulador (elegí según tu sistema)
 ./build/aeropuerto          # Linux
 .\build\aeropuerto.exe      # Windows
 ```
@@ -48,12 +51,17 @@ $env:AEROPUERTO_TECNICO_PASSWORD = Read-Host "Clave de tecnico"
 
 En Bash, asigná cada variable con `read -s` antes de ejecutar el programa. Las
 claves no están incluidas en el código ni se guardan en el repositorio. La
-autenticación de esta aplicación de consola es didáctica; no reemplaza un gestor
-de credenciales para un sistema real.
+autenticación mediante variables de entorno de esta aplicación de consola es
+estrictamente académica (sin hashing criptográfico ni seguridad de producción) y
+no reemplaza un gestor de credenciales real.
 
 El sistema aplica una matriz por operación: el controlador puede consultar el
-radar, autorizar pistas y cambiar prioridades; mantenimiento puede consultar los
-logs y ejecutar reemplazo de páginas; administración conserva acceso total.
+radar, ejecutar el ciclo integrado CPU-pistas y cambiar prioridades;
+mantenimiento puede consultar los logs (con recuperación automática desde
+`bitacora.dat` en `airport_fs.bin` si falta `airport_audit.log`) y ejecutar
+reemplazo de páginas; administración conserva acceso total, incluido el respaldo
+de bitácora (sujeto al límite de 64 bloques / 8 KiB del FS virtual, conservando
+`airport_audit.log` intacto si excede el espacio).
 
 Después de la primera configuración, para trabajar día a día alcanza con:
 
@@ -74,12 +82,16 @@ Las opciones se eligen escribiendo su número y presionando Enter.
 
 - `include/` — cabeceras públicas (`.hpp`)
 - `src/` — implementaciones (`.cpp`)
-- `CMakeLists.txt` — receta de compilación
-- `CONTEXTO.md` — reglas y alcance del proyecto
+- `tests/` — suite de pruebas automatizadas (`test_simulador.cpp`)
+- `CMakeLists.txt` — receta de compilación y registro en CTest
 
 Los archivos `.cpp` que se agreguen dentro de `src/` (por ejemplo
 `Sincronizacion.cpp`, `Paginacion.cpp` o `Logger.cpp`) se incluyen
 **automáticamente** gracias al `CONFIGURE_DEPENDS` del `CMakeLists.txt`.
 No hace falta editar la receta de compilación.
 
+Compilación manual directa (sin CMake):
+
+```bash
 g++ -std=c++20 -Wall -Wextra -g3 -Iinclude src/Cinta.cpp src/Logger.cpp src/Menu.cpp src/Paginacion.cpp src/Pantalla.cpp src/Planificacion.cpp src/Sincronizacion.cpp src/SistemaArchivos.cpp src/main.cpp -pthread -o aeropuerto.exe
+```

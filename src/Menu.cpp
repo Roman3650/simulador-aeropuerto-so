@@ -44,8 +44,14 @@ EscenarioCarga aEscenario(int opcion) {
 
 }
 
+Menu::Menu() : algoritmoCPU_(AlgoritmoCPU::RoundRobin) {}
+
 void Menu::ejecutar(std::istream& entrada, std::ostream& salida) {
+    std::error_code error;
+    bitacoraExternaPresente_ =
+        std::filesystem::exists("airport_audit.log", error) && !error;
     if (!iniciarSesion(entrada, salida)) {
+        Logger::auditar("[SEGURIDAD] Acceso denegado tras 3 intentos fallidos.");
         salida << "[SEGURIDAD] Acceso denegado.\n";
         return;
     }
@@ -66,9 +72,12 @@ bool Menu::iniciarSesion(std::istream& entrada, std::ostream& salida) {
         std::getline(entrada, clave);
         rol_ = seguridad.autenticar(usuario, clave);
         if (rol_) {
+            Logger::auditar("[SEGURIDAD] Inicio de sesion exitoso | usuario=" + usuario +
+                            " | rol=" + std::string(SistemaSeguridad::nombreRol(*rol_)));
             salida << "[SEGURIDAD] Sesion: " << SistemaSeguridad::nombreRol(*rol_) << '\n';
             return true;
         }
+        Logger::auditar("[SEGURIDAD] Credenciales invalidas | usuario=" + usuario);
         salida << "[SEGURIDAD] Credenciales invalidas.\n";
     }
     return false;
@@ -198,14 +207,19 @@ void Menu::seleccionarAlgoritmo(std::istream& entrada, std::ostream& salida) {
                 std::ostringstream detalle;
                 memoria.ejecutar(detalle);
                 const MetricasPaginacion metricas = memoria.metricas();
-                salida << nombreAlgoritmo(algoritmo) << ": hits=" << metricas.pageHits
-                       << " faults=" << metricas.pageFaults
-                       << " swap-out=" << metricas.swapEscrituras
-                       << " swap-in=" << metricas.swapLecturas << '\n';
+                std::ostringstream lineaComp;
+                lineaComp << nombreAlgoritmo(algoritmo) << ": hits=" << metricas.pageHits
+                          << " faults=" << metricas.pageFaults
+                          << " swap-out=" << metricas.swapEscrituras
+                          << " swap-in=" << metricas.swapLecturas;
+                salida << lineaComp.str() << '\n';
+                Logger::auditar("[PAGINACION - COMPARACION] " + lineaComp.str());
             }
             continue;
         }
         configuracion_.algoritmo = aAlgoritmo(*opcion);
+        Logger::auditar("[PAGINACION] Algoritmo seleccionado: " +
+                        std::string(nombreAlgoritmo(configuracion_.algoritmo)));
     }
 }
 
@@ -240,17 +254,26 @@ void Menu::configurarEscenario(std::istream& entrada, std::ostream& salida) {
     if (pistas) {
         cantidadPistas_ = static_cast<std::size_t>(*pistas);
     }
+    Logger::auditar("[MENU] Carga configurada: " +
+                    std::string(nombreEscenario(configuracion_.escenario)) +
+                    " | vuelos=" + std::to_string(cantidadVuelos(configuracion_)) +
+                    " | pistas=" + std::to_string(cantidadPistas_));
 }
 
 void Menu::ejecutarSincronizacion(std::istream& entrada, std::ostream& salida) {
     Pantalla::limpiar(salida);
-    Pantalla::marco(salida, "PISTAS Y CONCURRENCIA");
+    Pantalla::marco(salida, "PISTAS Y CONCURRENCIA (CICLO INTEGRADO)");
     salida << "  Vuelos: " << cantidadVuelos(configuracion_) << '\n';
-    salida << "  Pistas: " << cantidadPistas_
-           << " | Mutex/condition_variable por monitor de torre\n\n";
+    salida << "  CPU: " << nombreCPU(algoritmoCPU_)
+           << " (" << cantidadNucleos_ << " nucleos)"
+           << " | Pistas: " << cantidadPistas_
+           << " (Mutex/condition_variable)\n\n";
     salida.flush();
 
-    ejecutarSimulacionPistas(cantidadVuelos(configuracion_), cantidadPistas_, prioridades_);
+    std::vector<Vuelo> vuelos = construirVuelos(
+        cantidadVuelos(configuracion_), prioridades_);
+    ejecutarCicloVuelos(algoritmoCPU_, vuelos, cantidadPistas_, salida,
+                        cantidadNucleos_);
 
     salida << '\n';
     salida << "Presione ENTER para volver al menu...";
@@ -294,17 +317,12 @@ void Menu::ejecutarPlanificador(std::istream& entrada, std::ostream& salida) {
     salida << "Nucleos simulados (1-4): ";
     const std::optional<int> nucleos = leerEntero(entrada, salida, 1, 4);
     if (!nucleos) return;
-    std::vector<Vuelo> vuelos;
-    for (std::size_t i = 0; i < cantidadVuelos(configuracion_); ++i) {
-        Vuelo vuelo;
-        vuelo.id = static_cast<int>(i + 1);
-        vuelo.tipo = i % 3 == 0 ? "CARGA" : "COMERCIAL";
-        vuelo.combustible = 40 + static_cast<int>(i % 60);
-        vuelo.prioridad = 1 + static_cast<int>(i % 5);
-        vuelos.push_back(vuelo);
-    }
-    ::ejecutarPlanificador(algoritmo, vuelos, salida,
-                           static_cast<std::size_t>(*nucleos));
+    algoritmoCPU_ = algoritmo;
+    cantidadNucleos_ = static_cast<std::size_t>(*nucleos);
+    std::vector<Vuelo> vuelos = construirVuelos(
+        cantidadVuelos(configuracion_), prioridades_);
+    ejecutarCicloVuelos(algoritmoCPU_, vuelos, cantidadPistas_, salida,
+                        cantidadNucleos_);
     salida << "\nPresione ENTER para volver...";
     std::string linea;
     std::getline(entrada, linea);
@@ -337,26 +355,36 @@ void Menu::ejecutarArchivos(std::istream& entrada, std::ostream& salida) {
     if (rol_ != Rol::Administrador) return;
     Pantalla::limpiar(salida);
     Pantalla::marco(salida, "SISTEMA DE ARCHIVOS Y BITACORA");
-    static SistemaArchivos archivos;
-    std::ifstream origenBitacora("airport_audit.log", std::ios::binary);
-    const std::string contenidoBitacora(
-        (std::istreambuf_iterator<char>(origenBitacora)),
-        std::istreambuf_iterator<char>());
-    const bool bitacoraLeida = origenBitacora.is_open() && !origenBitacora.bad();
-    const bool bitacoraEscrita = bitacoraLeida &&
-        archivos.escribir("bitacora.dat", contenidoBitacora);
-    const bool seguridadEscrita =
-        archivos.escribir("seguridad.dat", "MATRIZ;admin;controlador;tecnico\n");
-    archivos.mostrarDirectorio(salida);
-    if (!bitacoraLeida) {
-        salida << "[FS - ERROR] No se pudo leer airport_audit.log para archivarla.\n";
-    } else if (!bitacoraEscrita) {
-        salida << "[FS - ERROR] No se pudo archivar la bitacora en los bloques disponibles; "
-                  "airport_audit.log se conserva.\n";
-    } else if (!seguridadEscrita) {
-        salida << "[FS - ERROR] No se pudo persistir seguridad.dat.\n";
-    } else {
-        Logger::traza("[FS] Directorio, bloques y tabla de asignacion persistidos");
+    try {
+        SistemaArchivos archivos;
+        std::ifstream origenBitacora("airport_audit.log", std::ios::binary);
+        const std::string contenidoBitacora(
+            (std::istreambuf_iterator<char>(origenBitacora)),
+            std::istreambuf_iterator<char>());
+        const bool bitacoraLeida = origenBitacora.is_open() && !origenBitacora.bad();
+        const std::size_t bloquesNecesarios =
+            (contenidoBitacora.size() + SistemaArchivos::tamanoBloque - 1) /
+            SistemaArchivos::tamanoBloque;
+        const bool bitacoraEscrita = bitacoraLeida &&
+            archivos.escribir("bitacora.dat", contenidoBitacora);
+        const bool seguridadEscrita =
+            archivos.escribir("seguridad.dat", "MATRIZ;admin;controlador;tecnico\n");
+        archivos.mostrarDirectorio(salida);
+        if (!bitacoraLeida) {
+            salida << "[FS - ERROR] No se pudo leer airport_audit.log para archivarla.\n";
+        } else if (!bitacoraEscrita) {
+            salida << "[FS - ERROR] La bitacora excede los bloques disponibles ("
+                   << contenidoBitacora.size() << " B / " << bloquesNecesarios
+                   << " bloques; limite=" << SistemaArchivos::capacidadBytes()
+                   << " B / " << SistemaArchivos::cantidadBloques
+                   << " bloques); airport_audit.log se conserva.\n";
+        } else if (!seguridadEscrita) {
+            salida << "[FS - ERROR] No se pudo persistir seguridad.dat (espacio insuficiente).\n";
+        } else {
+            Logger::traza("[FS] Directorio, bloques y tabla de asignacion persistidos");
+        }
+    } catch (const std::runtime_error& error) {
+        salida << "[FS - ERROR] " << error.what() << '\n';
     }
     salida << "\nPresione ENTER para volver...";
     std::string linea;
@@ -381,7 +409,7 @@ void Menu::mostrarLogs(std::istream& entrada, std::ostream& salida) {
     if (!rol_ || !SistemaSeguridad::permitido(*rol_, Permiso::AccederLogsMantenimiento)) return;
     std::ifstream bitacora("airport_audit.log", std::ios::binary);
     std::string contenido;
-    if (bitacora) {
+    if (bitacora && bitacoraExternaPresente_) {
         contenido.assign(std::istreambuf_iterator<char>(bitacora),
                          std::istreambuf_iterator<char>());
         if (bitacora.bad()) {
@@ -391,16 +419,36 @@ void Menu::mostrarLogs(std::istream& entrada, std::ostream& salida) {
     } else {
         std::error_code error;
         if (!std::filesystem::exists("airport_fs.bin", error) || error) {
-            salida << "[LOGS - ERROR] No hay bitacora externa ni archivo virtual recuperable\n";
-            return;
+            if (!bitacora) {
+                salida << "[LOGS - ERROR] No hay bitacora externa ni archivo virtual recuperable\n";
+                return;
+            }
+            contenido.assign(std::istreambuf_iterator<char>(bitacora),
+                             std::istreambuf_iterator<char>());
+        } else {
+            try {
+                SistemaArchivos archivos;
+                const auto archivada = archivos.leer("bitacora.dat");
+                if (!archivada) {
+                    if (!bitacora) {
+                        salida << "[LOGS - ERROR] No hay bitacora archivada en airport_fs.bin\n";
+                        return;
+                    }
+                    contenido.assign(std::istreambuf_iterator<char>(bitacora),
+                                     std::istreambuf_iterator<char>());
+                } else {
+                    salida << "[LOGS - INFO] Recuperado desde bitacora.dat en airport_fs.bin\n";
+                    contenido = *archivada;
+                    if (bitacora) {
+                        contenido.append(std::istreambuf_iterator<char>(bitacora),
+                                         std::istreambuf_iterator<char>());
+                    }
+                }
+            } catch (const std::runtime_error& errorFs) {
+                salida << "[LOGS - ERROR] " << errorFs.what() << '\n';
+                return;
+            }
         }
-        SistemaArchivos archivos;
-        const auto archivada = archivos.leer("bitacora.dat");
-        if (!archivada) {
-            salida << "[LOGS - ERROR] No hay bitacora archivada en airport_fs.bin\n";
-            return;
-        }
-        contenido = *archivada;
     }
 
     std::istringstream lineas(contenido);

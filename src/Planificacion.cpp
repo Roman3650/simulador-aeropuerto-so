@@ -8,6 +8,7 @@
 #include <ostream>
 #include <sstream>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -50,20 +51,17 @@ template <typename... Partes>
 void registrar(std::ostream& salida, Partes&&... partes) {
     std::ostringstream evento;
     (evento << ... << std::forward<Partes>(partes));
-    salida << evento.str() << '\n';
-    Logger::auditar(evento.str());
+    Logger::registrarEn(salida, evento.str());
 }
 
-}
-
-void ejecutarPlanificador(AlgoritmoCPU algoritmo, std::vector<Vuelo>& vuelos,
-                          std::ostream& salida, std::size_t cantidadNucleos) {
-    if (cantidadNucleos == 0) {
-        salida << "[CPU - ERROR] Debe existir al menos un nucleo simulado.\n";
-        return;
-    }
-
+ResultadoCPU ejecutarPlanificacionInterna(AlgoritmoCPU algoritmo,
+                                          std::vector<Vuelo>& vuelos,
+                                          std::ostream& salida,
+                                          std::size_t cantidadNucleos,
+                                          TorreControl* torre,
+                                          std::size_t cantidadPistas) {
     std::vector<Trabajo> trabajos;
+    trabajos.reserve(vuelos.size());
     for (Vuelo& vuelo : vuelos) {
         const int rafaga = 5 + vuelo.id % 15;
         vuelo.estado = Vuelo::Estado::Listo;
@@ -72,14 +70,23 @@ void ejecutarPlanificador(AlgoritmoCPU algoritmo, std::vector<Vuelo>& vuelos,
         trabajos.push_back(trabajo);
     }
     if (trabajos.empty()) {
-        salida << "[CPU - RESUMEN] Sin vuelos para planificar.\n";
-        return;
+        registrar(salida, torre != nullptr
+                              ? "[CICLO - RESUMEN] Sin vuelos para planificar."
+                              : "[CPU - RESUMEN] Sin vuelos para planificar.");
+        return {};
     }
 
     constexpr int quantum = 3;
     constexpr int intervaloAging = 5;
     std::vector<int> enEjecucion(cantidadNucleos, -1);
     std::deque<int> listos;
+    std::vector<std::thread> hilosPista;
+    if (torre != nullptr) {
+        hilosPista.reserve(trabajos.size());
+        registrar(salida, "[CICLO - INICIO] Vuelos=", trabajos.size(),
+                  " | CPU=", nombreCPU(algoritmo), " (nucleos=", cantidadNucleos,
+                  ") | Pistas=", cantidadPistas);
+    }
     std::size_t terminados = 0;
     int tiempo = 0;
 
@@ -196,9 +203,20 @@ void ejecutarPlanificador(AlgoritmoCPU algoritmo, std::vector<Vuelo>& vuelos,
             if (trabajo.restante == 0) {
                 trabajo.finalizacion = tiempo + 1;
                 ++terminados;
-                registrar(salida, "[PCB] V", trabajo.id, " -> TERMINADO t=",
-                          tiempo + 1);
-                trabajo.vuelo->estado = Vuelo::Estado::Terminado;
+                if (torre != nullptr) {
+                    trabajo.vuelo->estado = Vuelo::Estado::Listo;
+                    registrar(salida, "[PCB] V", trabajo.id,
+                              " CPU completada t=", tiempo + 1,
+                              " -> SOLICITA PISTA");
+                    Vuelo* vueloActual = trabajo.vuelo;
+                    hilosPista.emplace_back([torre, vueloActual] {
+                        hiloAvion(*torre, *vueloActual);
+                    });
+                } else {
+                    registrar(salida, "[PCB] V", trabajo.id, " -> TERMINADO t=",
+                              tiempo + 1);
+                    trabajo.vuelo->estado = Vuelo::Estado::Terminado;
+                }
                 enEjecucion[core] = -1;
             } else if (algoritmo == AlgoritmoCPU::RoundRobin &&
                        trabajo.quantumRestante == 0) {
@@ -224,12 +242,46 @@ void ejecutarPlanificador(AlgoritmoCPU algoritmo, std::vector<Vuelo>& vuelos,
         ++tiempo;
     }
 
+    for (std::thread& hilo : hilosPista) {
+        hilo.join();
+    }
+
     const ResultadoCPU resultado = resumir(trabajos);
     std::ostringstream resumen;
     resumen << std::fixed << std::setprecision(2)
             << "[CPU - RESUMEN] Espera promedio=" << resultado.tiempoEspera
             << " | Retorno promedio=" << resultado.tiempoRetorno;
     registrar(salida, resumen.str());
+    if (torre != nullptr) {
+        registrar(salida, "[CICLO - RESUMEN] Vuelos completados en CPU y pistas=",
+                  trabajos.size(), " | Pistas=", cantidadPistas,
+                  " | Nucleos=", cantidadNucleos);
+    }
+    return resultado;
+}
+
+}
+
+void ejecutarPlanificador(AlgoritmoCPU algoritmo, std::vector<Vuelo>& vuelos,
+                          std::ostream& salida, std::size_t cantidadNucleos) {
+    if (cantidadNucleos == 0) {
+        registrar(salida, "[CPU - ERROR] Debe existir al menos un nucleo simulado.");
+        return;
+    }
+    ejecutarPlanificacionInterna(algoritmo, vuelos, salida, cantidadNucleos,
+                                 nullptr, 0);
+}
+
+ResultadoCPU ejecutarCicloVuelos(AlgoritmoCPU algoritmo, std::vector<Vuelo>& vuelos,
+                                 std::size_t cantidadPistas, std::ostream& salida,
+                                 std::size_t cantidadNucleos) {
+    if (cantidadNucleos == 0 || cantidadPistas == 0) {
+        registrar(salida, "[CICLO - ERROR] Deben existir al menos un nucleo y una pista simulados.");
+        return {};
+    }
+    TorreControl torre(cantidadPistas);
+    return ejecutarPlanificacionInterna(algoritmo, vuelos, salida, cantidadNucleos,
+                                         &torre, cantidadPistas);
 }
 
 std::string_view nombreCPU(AlgoritmoCPU algoritmo) {

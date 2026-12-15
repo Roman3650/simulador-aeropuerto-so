@@ -38,10 +38,14 @@ public:
     static constexpr std::size_t cantidadBloques = 64;
     static constexpr std::size_t tamanoBloque = 128;
     static constexpr std::size_t maximoBloques = 65536;
+    static constexpr std::size_t capacidadBytes() {
+        return cantidadBloques * tamanoBloque;
+    }
 
     explicit SistemaArchivos(std::string ruta = "airport_fs.bin");
     bool escribir(std::string_view nombre, std::string_view contenido);
     std::optional<std::string> leer(std::string_view nombre) const;
+    std::size_t bloquesLibres() const;
     void mostrarDirectorio(std::ostream& salida) const;
 
 private:

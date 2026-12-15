@@ -481,11 +481,14 @@ void MemoriaRadar::imprimirMarcos(std::ostream& salida) const {
 }
 
 void MemoriaRadar::imprimirResumen(std::ostream& salida) const {
-    salida << "[RESUMEN - " << nombreAlgoritmo(algoritmo_) << "] Page Hits: "
+    std::ostringstream resumen;
+    resumen << "[RESUMEN - " << nombreAlgoritmo(algoritmo_) << "] Page Hits: "
             << metricas_.pageHits << " | Page Faults: " << metricas_.pageFaults
             << " | Total Referencias: " << metricas_.pageHits + metricas_.pageFaults
             << " | Swap OUT: " << metricas_.swapEscrituras
-            << " | Swap IN: " << metricas_.swapLecturas << '\n';
+            << " | Swap IN: " << metricas_.swapLecturas;
+    salida << resumen.str() << '\n';
+    registrarAuditoria(resumen.str());
 }
 
 MetricasPaginacion MemoriaRadar::metricas() const {

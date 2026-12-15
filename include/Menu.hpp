@@ -7,6 +7,7 @@
 #include <optional>
 #include <string_view>
 
+enum class AlgoritmoCPU;
 enum class Rol;
 enum class Permiso;
 
@@ -30,6 +31,7 @@ struct ConfiguracionMenu {
 
 class Menu {
 public:
+    Menu();
     void ejecutar(std::istream& entrada, std::ostream& salida);
 
 private:
@@ -37,6 +39,9 @@ private:
     std::optional<Rol> rol_;
     std::map<int, int> prioridades_;
     std::size_t cantidadPistas_ = 2;
+    std::size_t cantidadNucleos_ = 2;
+    AlgoritmoCPU algoritmoCPU_;
+    bool bitacoraExternaPresente_ = true;
     bool iniciarSesion(std::istream& entrada, std::ostream& salida);
 
     bool ejecutarPrincipal(std::istream& entrada, std::ostream& salida);

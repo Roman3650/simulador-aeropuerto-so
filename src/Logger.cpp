@@ -36,4 +36,11 @@ void auditar(std::string_view mensaje) {
     guardarBitacora(mensaje);
 }
 
+void registrarEn(std::ostream& salida, std::string_view mensaje) {
+    std::lock_guard<std::mutex> bloqueo(mutexSalida);
+    salida << mensaje << '\n';
+    salida.flush();
+    guardarBitacora(mensaje);
+}
+
 }

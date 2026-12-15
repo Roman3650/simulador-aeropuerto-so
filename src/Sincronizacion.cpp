@@ -278,16 +278,8 @@ void ejecutarManiobra(const Vuelo& vuelo) {
     Logger::traza("[PISTA - EN PISTA] Vuelo ", vuelo.id, " maniobra finalizada");
 }
 
-void ejecutarSimulacionPistas(std::size_t cantidadVuelos, std::size_t cantidadPistas,
-                              const std::map<int, int>& prioridades) {
-    if (cantidadVuelos == 0) {
-        return;
-    }
-    if (cantidadPistas == 0) {
-        throw std::invalid_argument("Debe existir al menos una pista");
-    }
-
-    TorreControl torre(cantidadPistas);
+std::vector<Vuelo> construirVuelos(std::size_t cantidadVuelos,
+                                   const std::map<int, int>& prioridades) {
     std::vector<Vuelo> vuelos;
     vuelos.reserve(cantidadVuelos);
     for (std::size_t i = 0; i < cantidadVuelos; ++i) {
@@ -308,6 +300,20 @@ void ejecutarSimulacionPistas(std::size_t cantidadVuelos, std::size_t cantidadPi
         }
         vuelos.push_back(vuelo);
     }
+    return vuelos;
+}
+
+void ejecutarSimulacionPistas(std::size_t cantidadVuelos, std::size_t cantidadPistas,
+                              const std::map<int, int>& prioridades) {
+    if (cantidadVuelos == 0) {
+        return;
+    }
+    if (cantidadPistas == 0) {
+        throw std::invalid_argument("Debe existir al menos una pista");
+    }
+
+    TorreControl torre(cantidadPistas);
+    std::vector<Vuelo> vuelos = construirVuelos(cantidadVuelos, prioridades);
 
     std::vector<std::thread> hilos;
     hilos.reserve(cantidadVuelos);
