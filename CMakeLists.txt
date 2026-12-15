@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 find_package(Threads REQUIRED)
+include(CTest)
 
 # Equivale a "src/*.cpp", pero CMake vuelve a configurar
 # automaticamente cuando se agrega o quita un .cpp.
@@ -17,3 +18,12 @@ add_executable(aeropuerto ${FUENTES})
 
 target_include_directories(aeropuerto PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(aeropuerto PRIVATE Threads::Threads)
+
+if(BUILD_TESTING)
+    set(FUENTES_MODULOS ${FUENTES})
+    list(REMOVE_ITEM FUENTES_MODULOS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
+    add_executable(aeropuerto_tests tests/test_simulador.cpp ${FUENTES_MODULOS})
+    target_include_directories(aeropuerto_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(aeropuerto_tests PRIVATE Threads::Threads)
+    add_test(NAME aeropuerto_tests COMMAND aeropuerto_tests)
+endif()

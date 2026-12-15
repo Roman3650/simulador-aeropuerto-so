@@ -14,8 +14,8 @@ struct ResultadoCPU {
     double tiempoRetorno = 0.0;
 };
 
-void ejecutarPlanificador(AlgoritmoCPU algoritmo, const std::vector<Vuelo>& vuelos,
-                        std::ostream& salida);
+void ejecutarPlanificador(AlgoritmoCPU algoritmo, std::vector<Vuelo>& vuelos,
+                        std::ostream& salida, std::size_t cantidadNucleos = 1);
 std::string_view nombreCPU(AlgoritmoCPU algoritmo);
 
 #endif

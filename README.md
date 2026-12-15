@@ -33,17 +33,27 @@ Los dos primeros comandos son **idénticos en Linux y en Windows**. Solo cambia 
 última línea según el sistema. `cmake --build` se encarga por detrás de llamar a
 `make` en Linux y a `mingw32-make` en Windows.
 
-## Acceso de demostración
+## Acceso
 
-| Usuario | Clave | Rol |
-|---|---|---|
-| `admin` | `admin123` | Administrador |
-| `control` | `control123` | Controlador Aéreo |
-| `tecnico` | `tecnico123` | Técnico de Mantenimiento |
+Los usuarios son `admin`, `control` y `tecnico`. Antes de iniciar el programa,
+configurá las variables `AEROPUERTO_ADMIN_PASSWORD`, `AEROPUERTO_CONTROL_PASSWORD`
+y `AEROPUERTO_TECNICO_PASSWORD` con las claves elegidas. Por ejemplo, en
+PowerShell:
 
-La matriz limita cada rol por operación. Estas cuentas son únicamente de
-demostración en consola; para producción deben reemplazarse por almacenamiento
-seguro de credenciales.
+```powershell
+$env:AEROPUERTO_ADMIN_PASSWORD = Read-Host "Clave de administrador"
+$env:AEROPUERTO_CONTROL_PASSWORD = Read-Host "Clave de controlador"
+$env:AEROPUERTO_TECNICO_PASSWORD = Read-Host "Clave de tecnico"
+```
+
+En Bash, asigná cada variable con `read -s` antes de ejecutar el programa. Las
+claves no están incluidas en el código ni se guardan en el repositorio. La
+autenticación de esta aplicación de consola es didáctica; no reemplaza un gestor
+de credenciales para un sistema real.
+
+El sistema aplica una matriz por operación: el controlador puede consultar el
+radar, autorizar pistas y cambiar prioridades; mantenimiento puede consultar los
+logs y ejecutar reemplazo de páginas; administración conserva acceso total.
 
 Después de la primera configuración, para trabajar día a día alcanza con:
 
@@ -71,3 +81,5 @@ Los archivos `.cpp` que se agreguen dentro de `src/` (por ejemplo
 `Sincronizacion.cpp`, `Paginacion.cpp` o `Logger.cpp`) se incluyen
 **automáticamente** gracias al `CONFIGURE_DEPENDS` del `CMakeLists.txt`.
 No hace falta editar la receta de compilación.
+
+g++ -std=c++20 -Wall -Wextra -g3 -Iinclude src/Cinta.cpp src/Logger.cpp src/Menu.cpp src/Paginacion.cpp src/Pantalla.cpp src/Planificacion.cpp src/Sincronizacion.cpp src/SistemaArchivos.cpp src/main.cpp -pthread -o aeropuerto.exe

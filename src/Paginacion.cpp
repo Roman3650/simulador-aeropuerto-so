@@ -1,10 +1,15 @@
 #include "Paginacion.hpp"
+#include "Logger.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <iomanip>
 #include <ostream>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -17,8 +22,23 @@ const std::vector<int> trazaInicial = {0, 1, 2, 3, 0, 1, 4, 2, 3, 5};
 const std::vector<int> trazaLocalidad = {0, 1, 2, 3, 4, 0, 1, 2, 3, 5};
 const std::vector<int> trazaCambio = {6, 7, 8, 9, 6, 7, 10, 8, 9, 11};
 
+template <typename... Partes>
+void registrarAuditoria(Partes&&... partes) {
+    std::ostringstream mensaje;
+    (mensaje << ... << std::forward<Partes>(partes));
+    Logger::auditar(mensaje.str());
+}
+
 void imprimirDireccion(std::ostream& salida, std::uint16_t direccion) {
     salida << "0x" << std::hex << std::setw(4) << std::setfill('0') << direccion << std::dec;
+}
+
+std::uint64_t checksumContenido(const std::array<std::uint8_t, MemoriaRadar::tamanoPagina>& contenido) {
+    std::uint64_t checksum = 14695981039346656037ull;
+    for (std::uint8_t byte : contenido) {
+        checksum = (checksum ^ byte) * 1099511628211ull;
+    }
+    return checksum;
 }
 
 }
@@ -77,10 +97,11 @@ std::string_view nombreTraza(EscenarioCarga escenario) {
 }
 
 MemoriaRadar::MemoriaRadar(AlgoritmoReemplazo algoritmo, EscenarioCarga escenario,
-                        std::size_t cantidadPersonalizada)
+                        std::size_t cantidadPersonalizada, std::string rutaSwap)
     : algoritmo_(algoritmo), escenario_(escenario),
     cantidadPersonalizada_(cantidadPersonalizada), tabla_(cantidadPaginas),
-    marcos_(cantidadMarcos) {
+    marcos_(cantidadMarcos), contenidoMarcos_(cantidadMarcos),
+    rutaSwap_(std::move(rutaSwap)) {
 }
 
 void MemoriaRadar::reiniciar() {
@@ -90,8 +111,14 @@ void MemoriaRadar::reiniciar() {
     for (MarcoFisico& marco : marcos_) {
         marco = MarcoFisico{};
     }
+    for (auto& contenido : contenidoMarcos_) {
+        contenido.fill(0);
+    }
     colaFifo_.clear();
-    swap_.clear();
+    std::ofstream swap(rutaSwap_, std::ios::binary | std::ios::trunc);
+    if (!swap) {
+        throw std::runtime_error("No se pudo inicializar el archivo de swap: " + rutaSwap_);
+    }
     manecilla_ = 0;
     reloj_ = 0;
     metricas_ = MetricasPaginacion{};
@@ -145,6 +172,12 @@ void MemoriaRadar::procesarReferencia(std::uint16_t direccionVirtual, std::size_
     if (traduccion.acierto) {
         ++metricas_.pageHits;
         marcarAcceso(traduccion.pagina);
+        const std::size_t marco = static_cast<std::size_t>(
+            tabla_[traduccion.pagina].marcoFisico);
+        contenidoMarcos_[marco][static_cast<std::size_t>(traduccion.desplazamiento)] ^=
+            static_cast<std::uint8_t>((direccionVirtual & 0xFFu) ^ 0x5Au);
+        registrarAuditoria("[MEMORIA] Page hit en pagina ", traduccion.pagina,
+                           " | algoritmo=", nombreAlgoritmo(algoritmo_));
         const Traduccion final = traducirBloqueado(direccionVirtual);
         salida << "[MEMORIA - HIT] p=" << traduccion.pagina << " -> M"
             << tabla_[traduccion.pagina].marcoFisico << " | Fisica=";
@@ -152,9 +185,15 @@ void MemoriaRadar::procesarReferencia(std::uint16_t direccionVirtual, std::size_
         salida << " | Ref=1 Mod=1\n";
     } else {
         ++metricas_.pageFaults;
+        registrarAuditoria("[MEMORIA] Page fault simulado en pagina ",
+                           traduccion.pagina, " | algoritmo=",
+                           nombreAlgoritmo(algoritmo_));
         salida << "[MEMORIA - MISS] p=" << traduccion.pagina
             << " no residente, iniciando page fault\n";
         const ResultadoFallo fallo = atenderFallo(traduccion.pagina, salida);
+        contenidoMarcos_[fallo.indiceMarco]
+                        [static_cast<std::size_t>(traduccion.desplazamiento)] ^=
+            static_cast<std::uint8_t>((direccionVirtual & 0xFFu) ^ 0x5Au);
         const Traduccion final = traducirBloqueado(direccionVirtual);
         salida << "[PAGE FAULT - SWAP] p=" << traduccion.pagina
                 << " -> M" << fallo.indiceMarco;
@@ -200,9 +239,26 @@ MemoriaRadar::ResultadoFallo MemoriaRadar::atenderFallo(int pagina, std::ostream
             entradaVictima.referenciado = false;
             entradaVictima.modificado = false;
 
-            if (victima.modificado &&
-                std::find(swap_.begin(), swap_.end(), victima.numeroPagina) == swap_.end()) {
-                swap_.push_back(victima.numeroPagina);
+            if (victima.modificado) {
+                std::vector<RegistroSwap> paginasSwap = leerSwap();
+                const auto existente = std::find_if(
+                    paginasSwap.begin(), paginasSwap.end(),
+                    [&victima](const RegistroSwap& registro) {
+                        return registro.numeroPagina == victima.numeroPagina;
+                    });
+                if (existente == paginasSwap.end()) {
+                    RegistroSwap registro;
+                    registro.numeroPagina = victima.numeroPagina;
+                    registro.contenido = contenidoMarcos_[resultado.indiceMarco];
+                    paginasSwap.push_back(registro);
+                    escribirSwap(paginasSwap);
+                    ++metricas_.swapEscrituras;
+                    salida << "[SWAP - OUT] pagina=" << victima.numeroPagina
+                           << " checksum="
+                           << checksumContenido(registro.contenido) << '\n';
+                    registrarAuditoria("[MEMORIA - SWAP] Escritura de pagina ",
+                                       victima.numeroPagina, " al disco");
+                }
             }
             const auto it = std::find(colaFifo_.begin(), colaFifo_.end(), victima.numeroPagina);
             if (it != colaFifo_.end()) {
@@ -211,10 +267,23 @@ MemoriaRadar::ResultadoFallo MemoriaRadar::atenderFallo(int pagina, std::ostream
         }
     }
 
-    const auto itSwap = std::find(swap_.begin(), swap_.end(), pagina);
-    resultado.desdeSwap = itSwap != swap_.end();
+    std::vector<RegistroSwap> paginasSwap = leerSwap();
+    const auto itSwap = std::find_if(paginasSwap.begin(), paginasSwap.end(),
+        [pagina](const RegistroSwap& registro) {
+            return registro.numeroPagina == pagina;
+        });
+    resultado.desdeSwap = itSwap != paginasSwap.end();
     if (resultado.desdeSwap) {
-        swap_.erase(itSwap);
+        contenidoMarcos_[resultado.indiceMarco] = itSwap->contenido;
+        salida << "[SWAP - IN] pagina=" << pagina << " checksum="
+               << checksumContenido(itSwap->contenido) << '\n';
+        paginasSwap.erase(itSwap);
+        escribirSwap(paginasSwap);
+        ++metricas_.swapLecturas;
+        registrarAuditoria("[MEMORIA - SWAP] Lectura de pagina ", pagina,
+                           " desde disco");
+    } else {
+        inicializarContenido(resultado.indiceMarco, pagina);
     }
 
     PTE& entrada = tabla_[pagina];
@@ -237,6 +306,57 @@ MemoriaRadar::ResultadoFallo MemoriaRadar::atenderFallo(int pagina, std::ostream
         manecilla_ = (resultado.indiceMarco + 1) % cantidadMarcos;
     }
     return resultado;
+}
+
+void MemoriaRadar::inicializarContenido(std::size_t indiceMarco, int pagina) {
+    auto& contenido = contenidoMarcos_[indiceMarco];
+    for (std::size_t i = 0; i < contenido.size(); ++i) {
+        contenido[i] = static_cast<std::uint8_t>(
+            (static_cast<std::size_t>(pagina) * 31 + i * 17) & 0xFFu);
+    }
+}
+
+std::vector<MemoriaRadar::RegistroSwap> MemoriaRadar::leerSwap() const {
+    std::ifstream swap(rutaSwap_, std::ios::binary);
+    if (!swap) {
+        throw std::runtime_error("No se pudo leer el archivo de swap: " + rutaSwap_);
+    }
+    std::vector<RegistroSwap> paginas;
+    for (;;) {
+        std::int32_t numeroPagina = -1;
+        if (!swap.read(reinterpret_cast<char*>(&numeroPagina), sizeof(numeroPagina))) {
+            if (swap.gcount() != 0 || !swap.eof()) {
+                throw std::runtime_error("El archivo de swap esta corrupto: " + rutaSwap_);
+            }
+            break;
+        }
+        RegistroSwap registro;
+        registro.numeroPagina = numeroPagina;
+        if (numeroPagina < 0 ||
+            static_cast<std::size_t>(numeroPagina) >= cantidadPaginas ||
+            !swap.read(reinterpret_cast<char*>(registro.contenido.data()),
+                       static_cast<std::streamsize>(registro.contenido.size()))) {
+            throw std::runtime_error("El archivo de swap esta corrupto: " + rutaSwap_);
+        }
+        paginas.push_back(std::move(registro));
+    }
+    return paginas;
+}
+
+void MemoriaRadar::escribirSwap(const std::vector<RegistroSwap>& paginas) const {
+    std::ofstream swap(rutaSwap_, std::ios::binary | std::ios::trunc);
+    if (!swap) {
+        throw std::runtime_error("No se pudo escribir el archivo de swap: " + rutaSwap_);
+    }
+    for (const RegistroSwap& pagina : paginas) {
+        const std::int32_t numeroPagina = pagina.numeroPagina;
+        swap.write(reinterpret_cast<const char*>(&numeroPagina), sizeof(numeroPagina));
+        swap.write(reinterpret_cast<const char*>(pagina.contenido.data()),
+                   static_cast<std::streamsize>(pagina.contenido.size()));
+    }
+    if (!swap) {
+        throw std::runtime_error("Error escribiendo el archivo de swap: " + rutaSwap_);
+    }
 }
 
 std::size_t MemoriaRadar::seleccionarMarcoLibre() const {
@@ -363,7 +483,9 @@ void MemoriaRadar::imprimirMarcos(std::ostream& salida) const {
 void MemoriaRadar::imprimirResumen(std::ostream& salida) const {
     salida << "[RESUMEN - " << nombreAlgoritmo(algoritmo_) << "] Page Hits: "
             << metricas_.pageHits << " | Page Faults: " << metricas_.pageFaults
-            << " | Total Referencias: " << metricas_.pageHits + metricas_.pageFaults << '\n';
+            << " | Total Referencias: " << metricas_.pageHits + metricas_.pageFaults
+            << " | Swap OUT: " << metricas_.swapEscrituras
+            << " | Swap IN: " << metricas_.swapLecturas << '\n';
 }
 
 MetricasPaginacion MemoriaRadar::metricas() const {

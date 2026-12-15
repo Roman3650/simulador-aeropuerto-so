@@ -4,18 +4,23 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
 struct Vuelo {
+    enum class Operacion { Aterrizaje, Despegue };
     int id = 0;
     std::string tipo = "COMERCIAL";
     int combustible = 100;
     enum class Estado { Listo, EnEjecucion, Bloqueado, Terminado };
     Estado estado = Estado::Listo;
     int prioridad = 1;
+    Operacion operacion = Operacion::Aterrizaje;
+    bool emergencia = false;
 };
 
 struct SolicitudRadar {
@@ -23,20 +28,12 @@ struct SolicitudRadar {
     std::uint16_t direccionVirtual = 0;
 };
 
-class ContadorSemaforo {
-public:
-    explicit ContadorSemaforo(std::size_t valorInicial);
-    void adquirir();
-    void liberar();
-private:
-    std::mutex mutex_;
-    std::condition_variable disponible_;
-    std::size_t valor_;
-};
+class EstadoSemaforo;
 
 class BufferRadar {
 public:
     explicit BufferRadar(std::size_t capacidad);
+    ~BufferRadar();
     void producir(const SolicitudRadar& solicitud);
     std::optional<SolicitudRadar> consumir();
 
@@ -46,18 +43,19 @@ private:
     std::size_t salida_ = 0;
     std::vector<std::optional<SolicitudRadar>> elementos_;
     std::mutex mutex_;
-    ContadorSemaforo espacios_;
-    ContadorSemaforo ocupados_;
+    std::unique_ptr<EstadoSemaforo> espacios_;
+    std::unique_ptr<EstadoSemaforo> ocupados_;
 };
 
 class TorreControl {
 public:
-    void solicitarPista(int idVuelo, int prioridad);
-    void notificarPistaDespejada(int idVuelo);
+    explicit TorreControl(std::size_t cantidadPistas);
+    std::size_t solicitarPista(Vuelo& vuelo);
+    void notificarPistaDespejada(Vuelo& vuelo, std::size_t numeroPista);
 
 private:
     struct Solicitante {
-        int idVuelo = 0;
+        Vuelo* vuelo = nullptr;
         int prioridadBase = 0;
         int prioridadEfectiva = 0;
         std::size_t ordenLlegada = 0;
@@ -66,22 +64,19 @@ private:
     bool esTurno(int idVuelo) const;
     int aplicarAging(int idVuelo);
     void retirarDeEspera(int idVuelo);
-    void ocuparPista(int idVuelo);
-    void liberarPista(int idVuelo);
-    static void autorizacionConcedida(int idVuelo, int prioridad);
-    static void confirmacionFin(int idVuelo);
 
     std::mutex mutex_;
     std::condition_variable condicion_;
     std::vector<Solicitante> esperando_;
     std::size_t ordenLlegada_ = 0;
-    bool pistaOcupada_ = false;
-    int idEnPista_ = -1;
+    std::vector<int> pistasOcupadas_;
 };
 
-void hiloAvion(TorreControl& torre, const Vuelo& vuelo);
+void hiloAvion(TorreControl& torre, Vuelo& vuelo);
 void ejecutarManiobra(const Vuelo& vuelo);
-void ejecutarSimulacionPistas(std::size_t cantidadVuelos);
+void ejecutarSimulacionPistas(std::size_t cantidadVuelos,
+                              std::size_t cantidadPistas = 2,
+                              const std::map<int, int>& prioridades = {});
 void ejecutarSimulacionRadar(std::size_t cantidadSolicitudes);
 
 #endif

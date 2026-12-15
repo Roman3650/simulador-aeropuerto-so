@@ -56,6 +56,9 @@ compile_commands.json
 *.log
 *.bak
 *.swp
+airport_fs.bin
+airport.swap
+airport_*.swap
 
 # vcpkg
 vcpkg_installed/

@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <iosfwd>
+#include <map>
 #include <optional>
 #include <string_view>
 
@@ -34,6 +35,8 @@ public:
 private:
     ConfiguracionMenu configuracion_{AlgoritmoReemplazo::FIFO, EscenarioCarga::Vuelos10};
     std::optional<Rol> rol_;
+    std::map<int, int> prioridades_;
+    std::size_t cantidadPistas_ = 2;
     bool iniciarSesion(std::istream& entrada, std::ostream& salida);
 
     bool ejecutarPrincipal(std::istream& entrada, std::ostream& salida);
@@ -44,6 +47,8 @@ private:
     void ejecutarPlanificador(std::istream& entrada, std::ostream& salida);
     void ejecutarCinta(std::istream& entrada, std::ostream& salida);
     void ejecutarArchivos(std::istream& entrada, std::ostream& salida);
+    void cambiarPrioridad(std::istream& entrada, std::ostream& salida);
+    void mostrarLogs(std::istream& entrada, std::ostream& salida);
 
     static std::optional<int> leerEntero(std::istream& entrada, std::ostream& salida,
                                         int minimo, int maximo);

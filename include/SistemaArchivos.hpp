@@ -10,7 +10,15 @@
 #include <vector>
 
 enum class Rol { Administrador, ControladorAereo, TecnicoMantenimiento };
-enum class Permiso { Leer, Escribir, Ejecutar, ModificarParametros };
+enum class Permiso {
+    LeerRadar,
+    AutorizarPista,
+    CambiarPrioridad,
+    AccederLogsMantenimiento,
+    EjecutarAlgoritmos,
+    ModificarParametros,
+    GestionarArchivos
+};
 
 struct Usuario {
     std::string nombre;
@@ -29,8 +37,9 @@ class SistemaArchivos {
 public:
     static constexpr std::size_t cantidadBloques = 64;
     static constexpr std::size_t tamanoBloque = 128;
+    static constexpr std::size_t maximoBloques = 65536;
 
-    SistemaArchivos();
+    explicit SistemaArchivos(std::string ruta = "airport_fs.bin");
     bool escribir(std::string_view nombre, std::string_view contenido);
     std::optional<std::string> leer(std::string_view nombre) const;
     void mostrarDirectorio(std::ostream& salida) const;
@@ -38,9 +47,14 @@ public:
 private:
     struct Entrada {
         std::string nombre;
+        std::size_t tamano = 0;
         std::vector<std::size_t> bloques;
     };
+    bool cargar();
+    bool persistir() const;
+    std::string ruta_;
     std::vector<std::array<char, tamanoBloque>> bloques_;
+    std::vector<int> tablaAsignacion_;
     std::vector<Entrada> directorio_;
 };
 

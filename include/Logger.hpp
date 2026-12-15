@@ -8,6 +8,7 @@
 namespace Logger {
 
 void imprimir(std::string_view mensaje);
+void auditar(std::string_view mensaje);
 
 template <typename... Partes>
 void traza(Partes&&... partes) {

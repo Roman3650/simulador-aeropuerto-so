@@ -4,7 +4,23 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
+#include <cerrno>
+#include <limits>
+#include <stdexcept>
 #include <thread>
+#include <version>
+
+#if defined(__cpp_lib_semaphore)
+#include <semaphore>
+#elif defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <semaphore.h>
+#endif
 
 namespace {
 
@@ -12,32 +28,97 @@ constexpr auto intervaloAging = std::chrono::milliseconds(100);
 constexpr auto duracionManiobra = std::chrono::milliseconds(60);
 constexpr int incrementoAging = 1;
 
-}
-
-ContadorSemaforo::ContadorSemaforo(std::size_t valorInicial) : valor_(valorInicial) {}
-
-void ContadorSemaforo::adquirir() {
-    std::unique_lock<std::mutex> bloqueo(mutex_);
-    disponible_.wait(bloqueo, [this] { return valor_ > 0; });
-    --valor_;
-}
-
-void ContadorSemaforo::liberar() {
-    {
-        std::lock_guard<std::mutex> bloqueo(mutex_);
-        ++valor_;
+std::ptrdiff_t validarCapacidad(std::size_t capacidad) {
+    if (capacidad == 0 || capacidad > static_cast<std::size_t>(INT_MAX)) {
+        throw std::invalid_argument("La capacidad del buffer debe ser positiva y valida");
     }
-    disponible_.notify_one();
+    return static_cast<std::ptrdiff_t>(capacidad);
 }
+
+}
+
+class EstadoSemaforo {
+public:
+    explicit EstadoSemaforo(std::ptrdiff_t inicial)
+#if defined(__cpp_lib_semaphore)
+        : semaforo_(inicial)
+#elif defined(_WIN32)
+        : semaforo_(CreateSemaphoreA(nullptr, static_cast<LONG>(inicial),
+                                      LONG_MAX, nullptr))
+#else
+        : inicial_(static_cast<unsigned int>(inicial))
+#endif
+    {
+#if defined(_WIN32) && !defined(__cpp_lib_semaphore)
+        if (semaforo_ == nullptr) {
+            throw std::runtime_error("No se pudo crear el semaforo del sistema");
+        }
+#elif !defined(__cpp_lib_semaphore) && !defined(_WIN32)
+        if (sem_init(&semaforo_, 0, inicial_) != 0) {
+            throw std::runtime_error("No se pudo crear el semaforo POSIX");
+        }
+#endif
+    }
+
+    ~EstadoSemaforo() {
+#if defined(_WIN32) && !defined(__cpp_lib_semaphore)
+        CloseHandle(semaforo_);
+#elif !defined(__cpp_lib_semaphore)
+        sem_destroy(&semaforo_);
+#endif
+    }
+
+    void adquirir() {
+#if defined(__cpp_lib_semaphore)
+        semaforo_.acquire();
+#elif defined(_WIN32)
+        if (WaitForSingleObject(semaforo_, INFINITE) != WAIT_OBJECT_0) {
+            throw std::runtime_error("Fallo al adquirir el semaforo del sistema");
+        }
+#else
+        while (sem_wait(&semaforo_) != 0) {
+            if (errno != EINTR) {
+                throw std::runtime_error("Fallo al adquirir el semaforo POSIX");
+            }
+        }
+#endif
+    }
+
+    void liberar() {
+#if defined(__cpp_lib_semaphore)
+        semaforo_.release();
+#elif defined(_WIN32)
+        if (!ReleaseSemaphore(semaforo_, 1, nullptr)) {
+            throw std::runtime_error("Fallo al liberar el semaforo del sistema");
+        }
+#else
+        if (sem_post(&semaforo_) != 0) {
+            throw std::runtime_error("Fallo al liberar el semaforo POSIX");
+        }
+#endif
+    }
+
+private:
+#if defined(__cpp_lib_semaphore)
+    std::counting_semaphore<> semaforo_;
+#elif defined(_WIN32)
+    HANDLE semaforo_;
+#else
+    sem_t semaforo_{};
+    unsigned int inicial_;
+#endif
+};
 
 BufferRadar::BufferRadar(std::size_t capacidad)
-    :   capacidad_(capacidad),
-        elementos_(capacidad),
-        espacios_(capacidad),
-        ocupados_(0) {}
+    : capacidad_(capacidad),
+      elementos_(capacidad),
+      espacios_(std::make_unique<EstadoSemaforo>(validarCapacidad(capacidad))),
+      ocupados_(std::make_unique<EstadoSemaforo>(0)) {}
+
+BufferRadar::~BufferRadar() = default;
 
 void BufferRadar::producir(const SolicitudRadar& solicitud) {
-    espacios_.adquirir();
+    espacios_->adquirir();
     {
         std::lock_guard<std::mutex> bloqueo(mutex_);
         elementos_[entrada_] = solicitud;
@@ -45,11 +126,11 @@ void BufferRadar::producir(const SolicitudRadar& solicitud) {
         Logger::traza("[RADAR - PROD] Solicitud ", solicitud.idVuelo,
                     " a direccion 0x", solicitud.direccionVirtual);
     }
-    ocupados_.liberar();
+    ocupados_->liberar();
 }
 
 std::optional<SolicitudRadar> BufferRadar::consumir() {
-    ocupados_.adquirir();
+    ocupados_->adquirir();
     std::optional<SolicitudRadar> solicitud;
     {
         std::lock_guard<std::mutex> bloqueo(mutex_);
@@ -57,7 +138,7 @@ std::optional<SolicitudRadar> BufferRadar::consumir() {
         elementos_[salida_] = std::nullopt;
         salida_ = (salida_ + 1) % capacidad_;
     }
-    espacios_.liberar();
+    espacios_->liberar();
     if (solicitud) {
         Logger::traza("[TORRE - CONS] Solicitud ", solicitud->idVuelo,
                         " consumida del buffer circular");
@@ -65,44 +146,71 @@ std::optional<SolicitudRadar> BufferRadar::consumir() {
     return solicitud;
 }
 
-void TorreControl::solicitarPista(int idVuelo, int prioridad) {
+TorreControl::TorreControl(std::size_t cantidadPistas)
+    : pistasOcupadas_(cantidadPistas, -1) {
+    if (cantidadPistas == 0) {
+        throw std::invalid_argument("Debe existir al menos una pista");
+    }
+}
+
+std::size_t TorreControl::solicitarPista(Vuelo& vuelo) {
     std::unique_lock<std::mutex> bloqueo(mutex_);
 
-    esperando_.push_back(Solicitante{idVuelo, prioridad, prioridad, ordenLlegada_++});
-    Logger::traza("[PISTA - MUTEX] Vuelo ", idVuelo, " solicita pista | prioridad base=",
-                    prioridad, " | en espera=", esperando_.size());
+    vuelo.estado = Vuelo::Estado::Listo;
+    esperando_.push_back(Solicitante{&vuelo, vuelo.prioridad, vuelo.prioridad,
+                                     ordenLlegada_++});
+    Logger::traza("[PISTA - MUTEX] Vuelo ", vuelo.id, " solicita pista | prioridad base=",
+                  vuelo.prioridad, " | en espera=", esperando_.size());
 
-    int prioridadActual = prioridad;
     bool bloqueado = false;
-    while (pistaOcupada_ || !esTurno(idVuelo)) {
+    auto pistaDisponible = [this] {
+        return std::find(pistasOcupadas_.begin(), pistasOcupadas_.end(), -1) !=
+               pistasOcupadas_.end();
+    };
+    while (!pistaDisponible() || !esTurno(vuelo.id)) {
         if (!bloqueado) {
             bloqueado = true;
-            Logger::traza("[PISTA - BLOQUEADO] Vuelo ", idVuelo,
-                        " pasa a BLOQUEADO (mutex liberado mientras espera)");
+            vuelo.estado = Vuelo::Estado::Bloqueado;
+            Logger::traza("[PCB] Vuelo ", vuelo.id, " LISTO -> BLOQUEADO");
         }
-        prioridadActual = aplicarAging(idVuelo);
-        condicion_.wait_for(bloqueo, intervaloAging, [this, idVuelo] {
-            return !pistaOcupada_ && esTurno(idVuelo);
+        aplicarAging(vuelo.id);
+        condicion_.wait_for(bloqueo, intervaloAging, [this, &vuelo, &pistaDisponible] {
+            return pistaDisponible() && esTurno(vuelo.id);
         });
     }
 
-    retirarDeEspera(idVuelo);
-    ocuparPista(idVuelo);
-    autorizacionConcedida(idVuelo, prioridadActual);
+    retirarDeEspera(vuelo.id);
+    const auto disponible = std::find(pistasOcupadas_.begin(), pistasOcupadas_.end(), -1);
+    const std::size_t indice = static_cast<std::size_t>(disponible - pistasOcupadas_.begin());
+    pistasOcupadas_[indice] = vuelo.id;
+    vuelo.estado = Vuelo::Estado::EnEjecucion;
+    Logger::traza("[PCB] Vuelo ", vuelo.id, " -> EN EJECUCION | pista=", indice + 1);
+    Logger::traza("[TORRE - AUTORIZACION] Vuelo ", vuelo.id,
+                  " autorizado | prioridad=", vuelo.prioridad);
+    return indice + 1;
 }
 
-void TorreControl::notificarPistaDespejada(int idVuelo) {
+void TorreControl::notificarPistaDespejada(Vuelo& vuelo, std::size_t numeroPista) {
     std::unique_lock<std::mutex> bloqueo(mutex_);
-    liberarPista(idVuelo);
+    const std::size_t indice = numeroPista - 1;
+    if (numeroPista == 0 || indice >= pistasOcupadas_.size() ||
+        pistasOcupadas_[indice] != vuelo.id) {
+        Logger::traza("[PISTA - ERROR] Vuelo ", vuelo.id,
+                      " no es propietario de la pista ", numeroPista);
+        return;
+    }
+    pistasOcupadas_[indice] = -1;
+    vuelo.estado = Vuelo::Estado::Terminado;
+    Logger::traza("[PISTA - LIBERADA] Vuelo ", vuelo.id, " pista=", numeroPista);
     bloqueo.unlock();
     condicion_.notify_all();
-    confirmacionFin(idVuelo);
+    Logger::traza("[PCB] Vuelo ", vuelo.id, " -> TERMINADO");
 }
 
 bool TorreControl::esTurno(int idVuelo) const {
     const Solicitante* propio = nullptr;
     for (const Solicitante& candidato : esperando_) {
-        if (candidato.idVuelo == idVuelo) {
+        if (candidato.vuelo->id == idVuelo) {
             propio = &candidato;
         }
     }
@@ -113,7 +221,7 @@ bool TorreControl::esTurno(int idVuelo) const {
     for (const Solicitante& candidato : esperando_) {
         if (candidato.prioridadEfectiva > propio->prioridadEfectiva ||
             (candidato.prioridadEfectiva == propio->prioridadEfectiva &&
-            candidato.ordenLlegada < propio->ordenLlegada)) {
+             candidato.ordenLlegada < propio->ordenLlegada)) {
             return false;
         }
     }
@@ -123,59 +231,44 @@ bool TorreControl::esTurno(int idVuelo) const {
 int TorreControl::aplicarAging(int idVuelo) {
     const auto it = std::find_if(esperando_.begin(), esperando_.end(),
                                 [idVuelo](const Solicitante& candidato) {
-                                    return candidato.idVuelo == idVuelo;
+                                    return candidato.vuelo->id == idVuelo;
                                 });
     if (it == esperando_.end()) {
         return 0;
     }
 
     const int anterior = it->prioridadEfectiva;
-    it->prioridadEfectiva += incrementoAging;
-    Logger::traza("[TORRE - AGING] Vuelo ", idVuelo, " prioridad ", anterior, " -> ",
-                it->prioridadEfectiva);
+    if (it->prioridadEfectiva <= INT_MAX - incrementoAging) {
+        it->prioridadEfectiva += incrementoAging;
+    }
+    Logger::traza("[TORRE - AGING] Vuelo ", idVuelo, " prioridad ", anterior,
+                  " -> ", it->prioridadEfectiva);
     return it->prioridadEfectiva;
 }
 
 void TorreControl::retirarDeEspera(int idVuelo) {
     const auto it = std::find_if(esperando_.begin(), esperando_.end(),
                                 [idVuelo](const Solicitante& candidato) {
-                                    return candidato.idVuelo == idVuelo;
+                                    return candidato.vuelo->id == idVuelo;
                                 });
     if (it != esperando_.end()) {
         esperando_.erase(it);
     }
 }
 
-void TorreControl::ocuparPista(int idVuelo) {
-    pistaOcupada_ = true;
-    idEnPista_ = idVuelo;
-    Logger::traza("[PISTA - MUTEX] Pista adquirida por Vuelo ", idVuelo);
-}
-
-void TorreControl::liberarPista(int idVuelo) {
-    if (idEnPista_ != idVuelo) {
-        Logger::traza("[PISTA - ERROR] Vuelo ", idVuelo, " no es el dueño de la pista");
-        return;
+void hiloAvion(TorreControl& torre, Vuelo& vuelo) {
+    const std::string_view operacion = vuelo.operacion == Vuelo::Operacion::Aterrizaje
+        ? "aterrizaje" : "despegue";
+    Logger::traza("[VUELO] Vuelo ", vuelo.id, " solicita ", operacion,
+                  " | combustible=", vuelo.combustible);
+    if (vuelo.emergencia) {
+        Logger::traza("[VUELO - EMERGENCIA] Vuelo ", vuelo.id,
+                      " declarado en emergencia por combustible critico");
     }
-
-    pistaOcupada_ = false;
-    idEnPista_ = -1;
-    Logger::traza("[PISTA - LIBERADA] Vuelo ", idVuelo, " despejó la pista");
-}
-
-void TorreControl::autorizacionConcedida(int idVuelo, int prioridad) {
-    Logger::traza("[TORRE - AUTORIZACION] Vuelo ", idVuelo,
-                    " autorizado a entrar | prioridad final=", prioridad);
-}
-
-void TorreControl::confirmacionFin(int idVuelo) {
-    Logger::traza("[TORRE - FIN] Confirmación de fin recibida de Vuelo ", idVuelo);
-}
-
-void hiloAvion(TorreControl& torre, const Vuelo& vuelo) {
-    torre.solicitarPista(vuelo.id, vuelo.prioridad);
+    const std::size_t pista = torre.solicitarPista(vuelo);
     ejecutarManiobra(vuelo);
-    torre.notificarPistaDespejada(vuelo.id);
+    torre.notificarPistaDespejada(vuelo, pista);
+    Logger::traza("[VUELO] Vuelo ", vuelo.id, " completa ", operacion);
 }
 
 void ejecutarManiobra(const Vuelo& vuelo) {
@@ -185,12 +278,16 @@ void ejecutarManiobra(const Vuelo& vuelo) {
     Logger::traza("[PISTA - EN PISTA] Vuelo ", vuelo.id, " maniobra finalizada");
 }
 
-void ejecutarSimulacionPistas(std::size_t cantidadVuelos) {
+void ejecutarSimulacionPistas(std::size_t cantidadVuelos, std::size_t cantidadPistas,
+                              const std::map<int, int>& prioridades) {
     if (cantidadVuelos == 0) {
         return;
     }
+    if (cantidadPistas == 0) {
+        throw std::invalid_argument("Debe existir al menos una pista");
+    }
 
-    TorreControl torre;
+    TorreControl torre(cantidadPistas);
     std::vector<Vuelo> vuelos;
     vuelos.reserve(cantidadVuelos);
     for (std::size_t i = 0; i < cantidadVuelos; ++i) {
@@ -199,15 +296,26 @@ void ejecutarSimulacionPistas(std::size_t cantidadVuelos) {
         vuelo.tipo = i % 3 == 0 ? "CARGA" : "COMERCIAL";
         vuelo.combustible = 40 + static_cast<int>(i % 60);
         vuelo.prioridad = 1 + static_cast<int>((i * 7) % 5);
+        vuelo.operacion = i % 2 == 0
+            ? Vuelo::Operacion::Aterrizaje : Vuelo::Operacion::Despegue;
+        vuelo.emergencia = vuelo.combustible <= 40;
+        const auto prioridad = prioridades.find(vuelo.id);
+        if (prioridad != prioridades.end()) {
+            vuelo.prioridad = prioridad->second;
+        }
+        if (vuelo.emergencia) {
+            vuelo.prioridad = 10;
+        }
         vuelos.push_back(vuelo);
     }
 
     std::vector<std::thread> hilos;
     hilos.reserve(cantidadVuelos);
     Logger::traza("[TORRE - INICIO] Simulación de ", cantidadVuelos,
-                    " vuelos con una pista");
-    for (const Vuelo& vuelo : vuelos) {
-        hilos.emplace_back([&torre, vuelo] { hiloAvion(torre, vuelo); });
+                  " vuelos con ", cantidadPistas, " pistas");
+    for (Vuelo& vuelo : vuelos) {
+        Vuelo* vueloActual = &vuelo;
+        hilos.emplace_back([&torre, vueloActual] { hiloAvion(torre, *vueloActual); });
     }
     for (std::thread& hilo : hilos) {
         hilo.join();

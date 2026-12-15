@@ -5,6 +5,7 @@
 #include "Sincronizacion.hpp"
 #include "Planificacion.hpp"
 #include "Cinta.hpp"
+#include "Logger.hpp"
 #include "../include/SistemaArchivos.hpp"
 
 #include <cstddef>
@@ -13,6 +14,9 @@
 #include <sstream>
 #include <string>
 #include <fstream>
+#include <filesystem>
+#include <iterator>
+#include <limits>
 
 namespace {
 
@@ -81,64 +85,78 @@ bool Menu::ejecutarPrincipal(std::istream& entrada, std::ostream& salida) {
         salida << " (" << configuracion_.cantidadPersonalizada << " vuelos)";
     }
     salida << "\n\n";
-    Pantalla::opcionPlana(salida, 1, "Configurar carga de vuelos");
-    if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::ControladorAereo)) {
+    if (rol_ == Rol::Administrador) {
+        Pantalla::opcionPlana(salida, 1, "Configurar carga de vuelos");
+    }
+    if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::AutorizarPista)) {
         Pantalla::opcionPlana(salida, 2, "Ejecutar Simulacion de Pistas y Concurrencia");
     }
-    if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::TecnicoMantenimiento)) {
+    if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::EjecutarAlgoritmos)) {
         Pantalla::opcionPlana(salida, 3, "Seleccionar y Ejecutar Algoritmo de Paginacion");
     }
     if (rol_ == Rol::Administrador) {
         Pantalla::opcionPlana(salida, 4, "Planificador de CPU");
-    }
-    if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::TecnicoMantenimiento)) {
         Pantalla::opcionPlana(salida, 5, "Planificador de cintas E/S");
-    }
-    if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::TecnicoMantenimiento)) {
         Pantalla::opcionPlana(salida, 6, "Sistema de archivos y auditoria");
     }
-    if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::ControladorAereo)) {
+    if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::LeerRadar)) {
         Pantalla::opcionPlana(salida, 7, "Simular buffer Radar-Torre");
     }
-    Pantalla::opcionPlana(salida, 8, "Salir");
+    if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::AccederLogsMantenimiento)) {
+        Pantalla::opcionPlana(salida, 8, "Consultar bitacora");
+    }
+    if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::CambiarPrioridad)) {
+        Pantalla::opcionPlana(salida, 9, "Cambiar prioridad de vuelo");
+    }
+    Pantalla::opcionPlana(salida, 10, "Salir");
     salida << '\n';
 
-    const std::optional<int> opcion = leerEntero(entrada, salida, 1, 8);
-    if (!opcion || *opcion == 8) {
+    const std::optional<int> opcion = leerEntero(entrada, salida, 1, 10);
+    if (!opcion || *opcion == 10) {
         salida << "[MENU] Saliendo...\n";
         return false;
     }
 
     switch (*opcion) {
         case 1:
-            configurarEscenario(entrada, salida);
+            if (rol_ == Rol::Administrador) configurarEscenario(entrada, salida);
             break;
         case 2:
-            if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::ControladorAereo)) {
+            if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::AutorizarPista)) {
                 ejecutarSincronizacion(entrada, salida);
             }
             break;
         case 3:
-            if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::TecnicoMantenimiento)) {
+            if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::EjecutarAlgoritmos)) {
                 seleccionarAlgoritmo(entrada, salida);
             }
             break;
         case 4:
-            if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::Ejecutar)) {
+            if (rol_ == Rol::Administrador) {
                 ejecutarPlanificador(entrada, salida);
             }
             break;
         case 5:
-            if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::Ejecutar)) {
+            if (rol_ == Rol::Administrador) {
                 ejecutarCinta(entrada, salida);
             }
             break;
         case 6:
-            ejecutarArchivos(entrada, salida);
+            if (rol_ == Rol::Administrador) ejecutarArchivos(entrada, salida);
             break;
         case 7:
-            if (rol_ && (*rol_ == Rol::Administrador || *rol_ == Rol::ControladorAereo)) {
+            if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::LeerRadar)) {
                 ejecutarSimulacionRadar(cantidadVuelos(configuracion_));
+            }
+            break;
+        case 8:
+            if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::AccederLogsMantenimiento)) {
+                mostrarLogs(entrada, salida);
+            }
+            break;
+        case 9:
+            if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::CambiarPrioridad)) {
+                cambiarPrioridad(entrada, salida);
             }
             break;
     }
@@ -153,17 +171,39 @@ void Menu::seleccionarAlgoritmo(std::istream& entrada, std::ostream& salida) {
         Pantalla::opcion(salida, 1, "FIFO");
         Pantalla::opcion(salida, 2, "LRU");
         Pantalla::opcion(salida, 3, "Reloj (segunda oportunidad)");
-        Pantalla::opcion(salida, 4, "Ejecutar");
-        Pantalla::opcion(salida, 5, "Volver atras");
+        Pantalla::opcion(salida, 4, "Ejecutar algoritmo seleccionado");
+        Pantalla::opcion(salida, 5, "Comparar FIFO, LRU y Reloj");
+        Pantalla::opcion(salida, 6, "Volver atras");
         salida << '\n';
 
-        const std::optional<int> opcion = leerEntero(entrada, salida, 1, 5);
-        if (!opcion || *opcion == 5) {
+        const std::optional<int> opcion = leerEntero(entrada, salida, 1, 6);
+        if (!opcion || *opcion == 6) {
             return;
         }
         if (*opcion == 4) {
             ejecutarPaginacion(entrada, salida);
             return;
+        }
+        if (*opcion == 5) {
+            const AlgoritmoReemplazo algoritmos[] = {
+                AlgoritmoReemplazo::FIFO, AlgoritmoReemplazo::LRU,
+                AlgoritmoReemplazo::Reloj
+            };
+            salida << "[PAGINACION - COMPARACION] Misma traza y cuatro marcos\n";
+            for (AlgoritmoReemplazo algoritmo : algoritmos) {
+                const std::string rutaSwap = "airport_" +
+                    std::string(nombreAlgoritmo(algoritmo)) + ".swap";
+                MemoriaRadar memoria(algoritmo, configuracion_.escenario,
+                                     configuracion_.cantidadPersonalizada, rutaSwap);
+                std::ostringstream detalle;
+                memoria.ejecutar(detalle);
+                const MetricasPaginacion metricas = memoria.metricas();
+                salida << nombreAlgoritmo(algoritmo) << ": hits=" << metricas.pageHits
+                       << " faults=" << metricas.pageFaults
+                       << " swap-out=" << metricas.swapEscrituras
+                       << " swap-in=" << metricas.swapLecturas << '\n';
+            }
+            continue;
         }
         configuracion_.algoritmo = aAlgoritmo(*opcion);
     }
@@ -195,16 +235,22 @@ void Menu::configurarEscenario(std::istream& entrada, std::ostream& salida) {
         }
         configuracion_.cantidadPersonalizada = static_cast<std::size_t>(*cantidad);
     }
+    salida << "Cantidad de pistas simuladas (1-4): ";
+    const std::optional<int> pistas = leerEntero(entrada, salida, 1, 4);
+    if (pistas) {
+        cantidadPistas_ = static_cast<std::size_t>(*pistas);
+    }
 }
 
 void Menu::ejecutarSincronizacion(std::istream& entrada, std::ostream& salida) {
     Pantalla::limpiar(salida);
     Pantalla::marco(salida, "PISTAS Y CONCURRENCIA");
     salida << "  Vuelos: " << cantidadVuelos(configuracion_) << '\n';
-    salida << "  Unica pista con monitor TorreControl, mutex y condition_variable\n\n";
+    salida << "  Pistas: " << cantidadPistas_
+           << " | Mutex/condition_variable por monitor de torre\n\n";
     salida.flush();
 
-    ejecutarSimulacionPistas(cantidadVuelos(configuracion_));
+    ejecutarSimulacionPistas(cantidadVuelos(configuracion_), cantidadPistas_, prioridades_);
 
     salida << '\n';
     salida << "Presione ENTER para volver al menu...";
@@ -245,6 +291,9 @@ void Menu::ejecutarPlanificador(std::istream& entrada, std::ostream& salida) {
     if (*opcion == 3) algoritmo = AlgoritmoCPU::SRTF;
     if (*opcion == 4) algoritmo = AlgoritmoCPU::Prioridad;
     if (*opcion == 5) algoritmo = AlgoritmoCPU::RoundRobin;
+    salida << "Nucleos simulados (1-4): ";
+    const std::optional<int> nucleos = leerEntero(entrada, salida, 1, 4);
+    if (!nucleos) return;
     std::vector<Vuelo> vuelos;
     for (std::size_t i = 0; i < cantidadVuelos(configuracion_); ++i) {
         Vuelo vuelo;
@@ -254,7 +303,8 @@ void Menu::ejecutarPlanificador(std::istream& entrada, std::ostream& salida) {
         vuelo.prioridad = 1 + static_cast<int>(i % 5);
         vuelos.push_back(vuelo);
     }
-    ::ejecutarPlanificador(algoritmo, vuelos, salida);
+    ::ejecutarPlanificador(algoritmo, vuelos, salida,
+                           static_cast<std::size_t>(*nucleos));
     salida << "\nPresione ENTER para volver...";
     std::string linea;
     std::getline(entrada, linea);
@@ -263,41 +313,111 @@ void Menu::ejecutarPlanificador(std::istream& entrada, std::ostream& salida) {
 void Menu::ejecutarCinta(std::istream& entrada, std::ostream& salida) {
     Pantalla::limpiar(salida);
     Pantalla::marco(salida, "PLANIFICACION DE CINTA");
-    Pantalla::opcion(salida, 1, "FCFS");
-    Pantalla::opcion(salida, 2, "SSTF");
-    Pantalla::opcion(salida, 3, "SCAN");
-    const std::optional<int> opcion = leerEntero(entrada, salida, 1, 3);
-    if (!opcion) return;
-    AlgoritmoDisco algoritmo = *opcion == 1 ? AlgoritmoDisco::FCFS :
-                               *opcion == 2 ? AlgoritmoDisco::SSTF :
-                                            AlgoritmoDisco::SCAN;
-    const std::vector<int> solicitudes = {98, 183, 37, 122, 14, 124, 65, 67};
-    ::ejecutarCinta(algoritmo, solicitudes, 53, 200, salida);
+    salida << "Semilla reproducible (0-2147483647): ";
+    const std::optional<int> semilla = leerEntero(entrada, salida, 0,
+                                                  std::numeric_limits<int>::max());
+    if (!semilla) return;
+    const std::vector<int> solicitudes = generarSolicitudesCinta(
+        8, 200, static_cast<std::uint32_t>(*semilla));
+    salida << "Solicitudes (misma entrada para todos):";
+    for (int cilindro : solicitudes) salida << ' ' << cilindro;
+    salida << '\n';
+    const AlgoritmoDisco algoritmos[] = {
+        AlgoritmoDisco::FCFS, AlgoritmoDisco::SSTF, AlgoritmoDisco::SCAN
+    };
+    for (AlgoritmoDisco algoritmo : algoritmos) {
+        ::ejecutarCinta(algoritmo, solicitudes, 53, 200, salida);
+    }
     salida << "\nPresione ENTER para volver...";
     std::string linea;
     std::getline(entrada, linea);
 }
 
 void Menu::ejecutarArchivos(std::istream& entrada, std::ostream& salida) {
-    if (!rol_ || (*rol_ != Rol::Administrador && *rol_ != Rol::TecnicoMantenimiento)) return;
+    if (rol_ != Rol::Administrador) return;
     Pantalla::limpiar(salida);
     Pantalla::marco(salida, "SISTEMA DE ARCHIVOS Y BITACORA");
     static SistemaArchivos archivos;
-    archivos.escribir("bitacora.dat", "INICIO;administracion;eventos del aeropuerto\n");
-    archivos.escribir("seguridad.dat", "MATRIZ;admin;controlador;tecnico\n");
+    std::ifstream origenBitacora("airport_audit.log", std::ios::binary);
+    const std::string contenidoBitacora(
+        (std::istreambuf_iterator<char>(origenBitacora)),
+        std::istreambuf_iterator<char>());
+    const bool bitacoraLeida = origenBitacora.is_open() && !origenBitacora.bad();
+    const bool bitacoraEscrita = bitacoraLeida &&
+        archivos.escribir("bitacora.dat", contenidoBitacora);
+    const bool seguridadEscrita =
+        archivos.escribir("seguridad.dat", "MATRIZ;admin;controlador;tecnico\n");
     archivos.mostrarDirectorio(salida);
-
-    std::ofstream persistente("bitacora.dat", std::ios::app);
-    if (persistente) {
-        persistente << "[AUDITORIA] Rol=" << SistemaSeguridad::nombreRol(*rol_) << '\n';
-        persistente.close();
-        salida << "[FS] bitacora.dat persistida en disco\n";
+    if (!bitacoraLeida) {
+        salida << "[FS - ERROR] No se pudo leer airport_audit.log para archivarla.\n";
+    } else if (!bitacoraEscrita) {
+        salida << "[FS - ERROR] No se pudo archivar la bitacora en los bloques disponibles; "
+                  "airport_audit.log se conserva.\n";
+    } else if (!seguridadEscrita) {
+        salida << "[FS - ERROR] No se pudo persistir seguridad.dat.\n";
     } else {
-        salida << "[FS - ERROR] No se pudo abrir bitacora.dat\n";
+        Logger::traza("[FS] Directorio, bloques y tabla de asignacion persistidos");
     }
     salida << "\nPresione ENTER para volver...";
     std::string linea;
     std::getline(entrada, linea);
+}
+
+void Menu::cambiarPrioridad(std::istream& entrada, std::ostream& salida) {
+    if (!rol_ || !SistemaSeguridad::permitido(*rol_, Permiso::CambiarPrioridad)) return;
+    salida << "Vuelo (1-" << cantidadVuelos(configuracion_) << "): ";
+    const auto id = leerEntero(entrada, salida, 1,
+                               static_cast<int>(cantidadVuelos(configuracion_)));
+    if (!id) return;
+    salida << "Prioridad (1-10, mayor valor = mayor prioridad): ";
+    const auto prioridad = leerEntero(entrada, salida, 1, 10);
+    if (!prioridad) return;
+    prioridades_[*id] = *prioridad;
+    Logger::traza("[CONTROL] Prioridad del vuelo ", *id, " cambiada a ", *prioridad);
+    salida << "[CONTROL] Prioridad actualizada. Se aplicara en la proxima simulacion.\n";
+}
+
+void Menu::mostrarLogs(std::istream& entrada, std::ostream& salida) {
+    if (!rol_ || !SistemaSeguridad::permitido(*rol_, Permiso::AccederLogsMantenimiento)) return;
+    std::ifstream bitacora("airport_audit.log", std::ios::binary);
+    std::string contenido;
+    if (bitacora) {
+        contenido.assign(std::istreambuf_iterator<char>(bitacora),
+                         std::istreambuf_iterator<char>());
+        if (bitacora.bad()) {
+            salida << "[LOGS - ERROR] Fallo al leer airport_audit.log\n";
+            return;
+        }
+    } else {
+        std::error_code error;
+        if (!std::filesystem::exists("airport_fs.bin", error) || error) {
+            salida << "[LOGS - ERROR] No hay bitacora externa ni archivo virtual recuperable\n";
+            return;
+        }
+        SistemaArchivos archivos;
+        const auto archivada = archivos.leer("bitacora.dat");
+        if (!archivada) {
+            salida << "[LOGS - ERROR] No hay bitacora archivada en airport_fs.bin\n";
+            return;
+        }
+        contenido = *archivada;
+    }
+
+    std::istringstream lineas(contenido);
+    std::string linea;
+    while (std::getline(lineas, linea)) {
+        if (*rol_ == Rol::Administrador ||
+            linea.find("[PAGINACION") != std::string::npos ||
+            linea.find("[MEMORIA") != std::string::npos ||
+            linea.find("[PAGE FAULT") != std::string::npos ||
+            linea.find("[CINTA") != std::string::npos ||
+            linea.find("[FS") != std::string::npos) {
+            salida << linea << '\n';
+        }
+    }
+    salida << "\nPresione ENTER para volver...";
+    std::string espera;
+    std::getline(entrada, espera);
 }
 
 std::optional<int> Menu::leerEntero(std::istream& entrada, std::ostream& salida,
