@@ -5,78 +5,18 @@ Incluye sincronización, memoria virtual, CPU, cintas E/S, archivos y autenticac
 
 ## Requisitos
 
+### Comunes
 - **CMake 3.16** o superior
-- Compilador con soporte **C++20** (`g++` en Linux, MinGW-w64 en Windows)
+- Compilador con soporte **C++20**
 - Biblioteca de hilos (`pthread` en Linux; incluida en MinGW-w64)
-- En Windows, abrir la terminal de **MinGW-w64 / MSYS2** para que `g++` esté en el `PATH`.
-  Así CMake detecta el compilador automáticamente. No se instala nada extra.
 
-## Estándar de compilación del equipo
+### Linux
+- `g++` y `cmake` instalados (por ejemplo, paquetes `build-essential` y `cmake` en distribuciones Debian/Ubuntu).
 
-**Un único flujo para todos.** No hay que elegir motor de build ni instalar herramientas adicionales.
-
-Estando siempre en la **raíz del proyecto** (donde está `CMakeLists.txt`):
-
-```bash
-# 1. Configurar (una sola vez, la primera)
-cmake -S . -B build
-
-# 2. Compilar (cada vez que cambies código)
-cmake --build build
-
-# 3. Ejecutar pruebas automatizadas
-ctest --test-dir build --output-on-failure
-
-# 4. Ejecutar el simulador (elegí según tu sistema)
-./build/aeropuerto          # Linux
-.\build\aeropuerto.exe      # Windows
-```
-
-Los dos primeros comandos son **idénticos en Linux y en Windows**. Solo cambia la
-última línea según el sistema. `cmake --build` se encarga por detrás de llamar a
-`make` en Linux y a `mingw32-make` en Windows.
-
-## Acceso
-
-Los usuarios son `admin`, `control` y `tecnico`. Antes de iniciar el programa,
-configurá las variables `AEROPUERTO_ADMIN_PASSWORD`, `AEROPUERTO_CONTROL_PASSWORD`
-y `AEROPUERTO_TECNICO_PASSWORD` con las claves elegidas. Por ejemplo, en
-PowerShell:
-
-```powershell
-$env:AEROPUERTO_ADMIN_PASSWORD = Read-Host "Clave de administrador"
-$env:AEROPUERTO_CONTROL_PASSWORD = Read-Host "Clave de controlador"
-$env:AEROPUERTO_TECNICO_PASSWORD = Read-Host "Clave de tecnico"
-```
-
-En Bash, asigná cada variable con `read -s` antes de ejecutar el programa. Las
-claves no están incluidas en el código ni se guardan en el repositorio. La
-autenticación mediante variables de entorno de esta aplicación de consola es
-estrictamente académica (sin hashing criptográfico ni seguridad de producción) y
-no reemplaza un gestor de credenciales real.
-
-El sistema aplica una matriz por operación: el controlador puede consultar el
-radar, ejecutar el ciclo integrado CPU-pistas y cambiar prioridades;
-mantenimiento puede consultar los logs (con recuperación automática desde
-`bitacora.dat` en `airport_fs.bin` si falta `airport_audit.log`) y ejecutar
-reemplazo de páginas; administración conserva acceso total, incluido el respaldo
-de bitácora (sujeto al límite de 64 bloques / 8 KiB del FS virtual, conservando
-`airport_audit.log` intacto si excede el espacio).
-
-Después de la primera configuración, para trabajar día a día alcanza con:
-
-```bash
-cmake --build build
-```
-
-Si aparece un error que dice `generator ... does not match the generator used previously`,
-borrá la carpeta `build/` (`rm -rf build` en Linux, `rmdir /S /Q build` en Windows)
-y repetí desde el paso 1. Es la única recuperación necesaria.
-
-## Resultado esperado
-
-Al ejecutar el programa se muestra un **menú interactivo en consola**.
-Las opciones se eligen escribiendo su número y presionando Enter.
+### Windows
+- **MinGW-w64** (recomendado vía **MSYS2**) con `g++` en el `PATH`.
+- Abrir una terminal **MSYS2 MinGW64** (o PowerShell con `g++` y `cmake` disponibles) para configurar y compilar.
+- No se requiere instalar un motor de build adicional: CMake usa el generador disponible en el entorno.
 
 ## Estructura del proyecto
 
@@ -85,13 +25,103 @@ Las opciones se eligen escribiendo su número y presionando Enter.
 - `tests/` — suite de pruebas automatizadas (`test_simulador.cpp`)
 - `CMakeLists.txt` — receta de compilación y registro en CTest
 
-Los archivos `.cpp` que se agreguen dentro de `src/` (por ejemplo
-`Sincronizacion.cpp`, `Paginacion.cpp` o `Logger.cpp`) se incluyen
-**automáticamente** gracias al `CONFIGURE_DEPENDS` del `CMakeLists.txt`.
-No hace falta editar la receta de compilación.
+Los `.cpp` nuevos dentro de `src/` se incluyen automáticamente (`CONFIGURE_DEPENDS` en `CMakeLists.txt`).
 
-Compilación manual directa (sin CMake):
+## Cómo compilar y ejecutar
+
+> Todos los comandos se ejecutan desde la **raíz del proyecto** (donde está `CMakeLists.txt`).
+
+### Linux (Bash)
 
 ```bash
-g++ -std=c++20 -Wall -Wextra -g3 -Iinclude src/Cinta.cpp src/Logger.cpp src/Menu.cpp src/Paginacion.cpp src/Pantalla.cpp src/Planificacion.cpp src/Sincronizacion.cpp src/SistemaArchivos.cpp src/main.cpp -pthread -o aeropuerto.exe
+# 1. Configurar (solo la primera vez)
+cmake -S . -B build
+
+# 2. Compilar
+cmake --build build
+
+# 3. Ejecutar pruebas automatizadas
+cmake -E chdir build ctest --output-on-failure
 ```
+
+Definir credenciales en la **misma terminal** (antes de ejecutar el simulador):
+
+```bash
+read -s -p "Clave de administrador: " AEROPUERTO_ADMIN_PASSWORD; echo
+read -s -p "Clave de controlador: " AEROPUERTO_CONTROL_PASSWORD; echo
+read -s -p "Clave de tecnico: " AEROPUERTO_TECNICO_PASSWORD; echo
+export AEROPUERTO_ADMIN_PASSWORD AEROPUERTO_CONTROL_PASSWORD AEROPUERTO_TECNICO_PASSWORD
+```
+
+Ejecutar el simulador:
+
+```bash
+./build/aeropuerto
+```
+
+### Windows (PowerShell + MinGW-w64)
+
+```powershell
+# 1. Configurar (solo la primera vez)
+cmake -S . -B build
+
+# 2. Compilar
+cmake --build build
+
+# 3. Ejecutar pruebas automatizadas
+cmake -E chdir build ctest --output-on-failure
+```
+
+Definir credenciales en la **misma terminal** (antes de ejecutar el simulador):
+
+```powershell
+$env:AEROPUERTO_ADMIN_PASSWORD = Read-Host "Clave de administrador"
+$env:AEROPUERTO_CONTROL_PASSWORD = Read-Host "Clave de controlador"
+$env:AEROPUERTO_TECNICO_PASSWORD = Read-Host "Clave de tecnico"
+```
+
+Ejecutar el simulador:
+
+```powershell
+.\build\aeropuerto.exe
+```
+
+> Si usás una terminal MSYS2 MinGW64 (Bash) en Windows, podés usar los mismos comandos de Linux; el ejecutable puede correrse como `./build/aeropuerto.exe`.
+
+## Credenciales y roles
+
+El programa pide usuario y clave al iniciar. Los usuarios válidos son:
+
+- `admin` (**Administrador**): acceso total, incluido el respaldo de bitácora (sujeto al límite de 64 bloques / 8 KiB del FS virtual; si excede el espacio, conserva `airport_audit.log` intacto).
+- `control` (**Controlador Aéreo**): consultar radar, ejecutar el ciclo integrado CPU-pistas y cambiar prioridades.
+- `tecnico` (**Técnico de Mantenimiento**): consultar logs (con recuperación automática desde `bitacora.dat` en `airport_fs.bin` si falta `airport_audit.log`) y ejecutar reemplazo de páginas/mantenimiento.
+
+Las claves **no están en el código ni en el repositorio**. Se leen desde variables de entorno:
+
+- `AEROPUERTO_ADMIN_PASSWORD`
+- `AEROPUERTO_CONTROL_PASSWORD`
+- `AEROPUERTO_TECNICO_PASSWORD`
+
+Si una variable no está definida (o está vacía), ese usuario no podrá autenticarse. Las variables valen solo para la sesión actual de la terminal: si abres otra terminal, debes definirlas nuevamente.
+
+> Nota: este mecanismo es estrictamente académico (sin hashing criptográfico ni seguridad de producción) y no reemplaza un gestor de credenciales real.
+
+## Resultado esperado
+
+Al ejecutar el programa se muestra un **menú interactivo en consola**. Las opciones se eligen escribiendo su número y presionando Enter.
+
+## Solución de problemas
+
+- **`generator ... does not match the generator used previously`**: borra la carpeta `build/` y repite desde la configuración.
+  - Linux: `rm -rf build`
+  - Windows (PowerShell): `Remove-Item -Recurse -Force build`
+- **No autentica**: verifica que las 3 variables estén definidas en la misma terminal donde ejecutas el programa.
+- **CMake no encuentra `g++` en Windows**: abre una terminal MSYS2 MinGW64 o asegurate de que MinGW-w64 esté en el `PATH`.
+
+## Compilación manual (opcional, sin CMake)
+
+```bash
+g++ -std=c++20 -Wall -Wextra -g3 -Iinclude src/Cinta.cpp src/Logger.cpp src/Menu.cpp src/Paginacion.cpp src/Pantalla.cpp src/Planificacion.cpp src/Sincronizacion.cpp src/SistemaArchivos.cpp src/main.cpp -pthread -o aeropuerto
+```
+
+En Windows (MinGW), puedes usar el mismo comando y nombrar la salida `aeropuerto.exe`.
