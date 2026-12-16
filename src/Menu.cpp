@@ -105,7 +105,11 @@ bool Menu::ejecutarPrincipal(std::istream& entrada, std::ostream& salida) {
     }
     if (rol_ == Rol::Administrador) {
         Pantalla::opcionPlana(salida, 4, "Planificador de CPU");
+    }
+    if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::EjecutarAlgoritmos)) {
         Pantalla::opcionPlana(salida, 5, "Planificador de cintas E/S");
+    }
+    if (rol_ == Rol::Administrador) {
         Pantalla::opcionPlana(salida, 6, "Sistema de archivos y auditoria");
     }
     if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::LeerRadar)) {
@@ -146,7 +150,7 @@ bool Menu::ejecutarPrincipal(std::istream& entrada, std::ostream& salida) {
             }
             break;
         case 5:
-            if (rol_ == Rol::Administrador) {
+            if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::EjecutarAlgoritmos)) {
                 ejecutarCinta(entrada, salida);
             }
             break;
