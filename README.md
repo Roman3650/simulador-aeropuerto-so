@@ -80,6 +80,16 @@ $env:AEROPUERTO_CONTROL_PASSWORD = Read-Host "Clave de controlador"
 $env:AEROPUERTO_TECNICO_PASSWORD = Read-Host "Clave de tecnico"
 ```
 
+Alternativa (cmd.exe / Símbolo del sistema):
+
+```cmd
+set AEROPUERTO_ADMIN_PASSWORD=admin123
+set AEROPUERTO_CONTROL_PASSWORD=control123
+set AEROPUERTO_TECNICO_PASSWORD=tecnico123
+```
+
+> En `cmd.exe`, definilas en la misma ventana antes de ejecutar el programa. Evitá esta forma en equipos compartidos (la clave queda visible en pantalla/historial) y no dejes espacios alrededor del `=` ni antes de `&` si las ponés en una sola línea.
+
 Ejecutar el simulador:
 
 ```powershell
