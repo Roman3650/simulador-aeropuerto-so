@@ -159,7 +159,16 @@ bool Menu::ejecutarPrincipal(std::istream& entrada, std::ostream& salida) {
             break;
         case 7:
             if (rol_ && SistemaSeguridad::permitido(*rol_, Permiso::LeerRadar)) {
+                Pantalla::limpiar(salida);
+                Pantalla::marco(salida, "BUFFER RADAR-TORRE");
+                salida << "  Solicitudes a simular: " << cantidadVuelos(configuracion_) << "\n\n";
+                salida.flush();
                 ejecutarSimulacionRadar(cantidadVuelos(configuracion_));
+                salida << "\nSimulacion completada.\n";
+                salida << "Presione ENTER para volver al menu...";
+                salida.flush();
+                std::string linea;
+                std::getline(entrada, linea);
             }
             break;
         case 8:
